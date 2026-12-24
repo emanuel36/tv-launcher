@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Launcher prototype</title><style>
+:root{color-scheme:dark;--ease:cubic-bezier(.32,.72,0,1)}
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:#fff;font:16px/1.45 Inter,'Segoe UI',system-ui,sans-serif}
+.page{max-width:1100px;margin:auto;padding:22px 20px 60px}
+h1{font-size:30px;margin:0 0 4px;letter-spacing:-.02em}h2{font-size:21px;margin:34px 0 4px}
+.page p{margin:0 0 14px;color:#ebebf5a8}
+.lang{float:right;display:flex;gap:4px;background:#ffffff1f;border-radius:99px;padding:3px}.lang button{all:unset;cursor:pointer;padding:5px 14px;border-radius:99px;font-size:14px}.lang .on{background:#fff;color:#000;font-weight:600}
+.keys{display:flex;flex-wrap:wrap;gap:6px 20px;margin:12px 0 0;font-size:14px;color:#ebebf5a8}.keys b{color:#fff}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px 16px}
+.shot{cursor:pointer}.shot>span{display:block;margin:7px 0 0;font-size:15px;font-weight:600}
+.shot>small{display:block;font-size:13px;color:#ebebf5a0}
+.shot .tv{pointer-events:none;content-visibility:auto}
+.tv{--u:1cqw;container-type:inline-size;position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;background:#07080b;
+ border-radius:10px;outline:none;user-select:none;font-family:'Inter Display',Inter,'Segoe UI Variable Display','Segoe UI',sans-serif}
+.tv.big-text{--u:1.14cqw}
+.tv.live:focus{box-shadow:0 0 0 2px #000,0 0 0 4px #0091ff}
+.tv *{line-height:1.2}
+.still,.still *{transition:none!important;animation:none!important}
+.bg,.tone,.dim,.over{position:absolute;inset:0;width:100%;height:100%}
+.bg{object-fit:cover;opacity:0;transition:opacity .45s;filter:blur(3.4cqw) brightness(var(--b,.42)) saturate(1.25);transform:scale(1.18)}
+.bg.on{opacity:1}
+.tone{opacity:.55;transition:background-color .45s;mask:radial-gradient(60% 70% at 50% 42%,#000,#0000)}
+.world{position:absolute;inset:0;perspective:95cqw;transition:opacity .3s}
+.it{position:absolute;left:50%;top:50%;width:23cqw;height:34.5cqw;border-radius:.9cqw;overflow:hidden;background:#15171c;
+ box-shadow:0 1.6cqw 4cqw #0009;transition:transform .38s var(--ease),opacity .3s,filter .38s}
+.it img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.noart{position:absolute;inset:0;display:flex;align-items:flex-end;padding:2cqw;font-size:3cqw;font-weight:700;letter-spacing:-.02em;
+ background:linear-gradient(160deg,var(--g),#0b0c10)}
+.ttl{position:absolute;left:0;right:0;top:44.6cqw;text-align:center;transition:opacity .3s}
+.ttl b{display:block;font-size:calc(2.7*var(--u));font-weight:680;letter-spacing:-.02em}
+.ttl small{font-size:calc(1.45*var(--u));color:#ffffffb0}
+.hud{position:absolute;z-index:70;top:2.4cqw;left:3.4cqw;right:3.4cqw;display:flex;justify-content:space-between;
+ font-size:calc(1.5*var(--u));font-weight:550;color:#ffffffd8;font-variant-numeric:tabular-nums;text-shadow:0 0 1cqw #0008}
+.pad{display:inline-flex;align-items:center;gap:.6cqw}.pad svg{width:2.1cqw;height:2.1cqw}
+.pad.low{color:#ffb340}.pad.off{color:#ffffffb0}.pad.off svg{width:3cqw;height:3cqw}
+.hints{position:absolute;z-index:40;left:0;right:0;bottom:1.5cqw;display:flex;justify-content:center;gap:2.4cqw;
+ font-size:calc(1.3*var(--u));color:#ffffffb8;opacity:0;transition:opacity .4s}
+.hints.on{opacity:1}
+.hints span,.hint1{display:inline-flex;align-items:center;gap:.6cqw}
+.key{display:inline-grid;place-items:center;width:calc(2*var(--u));height:calc(2*var(--u));border-radius:50%;border:.13cqw solid #ffffffa0;
+ color:#fff;font-size:calc(1.1*var(--u));font-weight:700}
+.key svg{width:60%;height:60%;fill:none;stroke:#fff;stroke-width:2.4}
+.dim{background:#07080bb0;z-index:45}
+.over{z-index:50}
+.menu{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:44cqw;text-align:center}
+.menu h3{margin:0;font-size:calc(3.1*var(--u));font-weight:690;letter-spacing:-.025em;text-wrap:balance}
+.menu p{margin:1cqw auto 0;font-size:calc(1.6*var(--u));color:#ffffffb4;max-width:40cqw;line-height:1.4;text-wrap:balance}
+.menu .ops{margin:2.6cqw auto 0;width:32cqw;display:grid;gap:.4cqw}
+.op,.rw{border-radius:1.3cqw;font-size:calc(1.9*var(--u));color:#ffffffd0;padding:1.35cqw 2cqw;cursor:pointer}
+.op.f,.rw.f{background:#fff;color:#0b0c0f;font-weight:600}
+.nav{position:absolute;left:7cqw;top:0;bottom:0;display:flex;flex-direction:column;justify-content:center;gap:2cqw;
+ font-size:calc(2.4*var(--u));font-weight:650;color:#ffffff66}.nav .on{color:#fff}
+.rows{position:absolute;left:34cqw;right:7cqw;top:0;bottom:0;display:flex;flex-direction:column;justify-content:center;gap:.4cqw}
+.rows h3{margin:0 0 1.4cqw 2cqw;font-size:calc(2.4*var(--u))}
+.rows .note{margin:1.4cqw 2cqw 0;font-size:calc(1.4*var(--u));color:#ffffffa0;line-height:1.4}
+.rw{display:flex;justify-content:space-between;gap:2cqw}
+.val{display:inline-flex;gap:1cqw;white-space:nowrap}.val::before,.val::after{content:"‹";opacity:0}.val::after{content:"›"}
+.f .val::before,.f .val::after{opacity:.7}.val.enter::before{content:""}
+.cards{position:absolute;z-index:80;right:2.6cqw;top:6.2cqw;display:grid;gap:1cqw}
+.card{width:29cqw;padding:1.9cqw 2cqw;border-radius:1.8cqw;background:#14161bf5;border:.1cqw solid #ffffff1c}
+.card h4{margin:0;font-size:calc(1.8*var(--u));font-weight:650}.card p{margin:.2cqw 0 1.1cqw;font-size:calc(1.35*var(--u));color:#ffffffa8}
+.meter{height:.7cqw;border-radius:1cqw;background:#ffffff24;margin-bottom:1.1cqw;overflow:hidden}
+.meter i{display:block;height:100%;background:#fff;border-radius:1cqw}.meter.low i{background:#ffb340}
+.kv{display:flex;justify-content:space-between;font-size:calc(1.4*var(--u));padding:.65cqw 0;border-top:.1cqw solid #ffffff17}
+.kv span{color:#ffffffa8}.kv b{font-weight:600;font-variant-numeric:tabular-nums}
+.launch{position:absolute;inset:0;background:#07080b;animation:grow .7s var(--ease) both}
+.launch>img.h{width:100%;height:100%;object-fit:cover}
+.launch .sh{position:absolute;inset:0;background:radial-gradient(46cqw 20cqw at 50% 66%,#07080ba8,#07080b00),linear-gradient(0deg,#07080be0,#07080b38 65%)}
+@keyframes grow{from{clip-path:inset(13.5% 38.5% 24.5% 38.5% round .9cqw)}to{clip-path:inset(0)}}
+.lg{position:absolute;left:0;right:0;top:30cqw;text-align:center;font-size:calc(1.6*var(--u));color:#ffffffc0}
+.lg .logo{position:relative;height:12cqw;margin:0 auto 2cqw}
+.lg .logo img{position:absolute;inset:0;margin:auto;height:100%;max-width:36cqw;object-fit:contain;filter:drop-shadow(0 .3cqw 1.4cqw #000b)}
+.lg strong{display:block;margin:4cqw 0 2cqw;font-size:4.6cqw;color:#fff;letter-spacing:-.03em}
+.bar{width:16cqw;height:.35cqw;margin:1.6cqw auto 0;border-radius:1cqw;background:#ffffff2c;overflow:hidden}
+.bar i{display:block;width:40%;height:100%;border-radius:1cqw;background:#fff;animation:run 1.2s ease-in-out infinite alternate}
+@keyframes run{from{transform:translateX(0)}to{transform:translateX(150%)}}
+.toast{position:absolute;z-index:75;left:50%;top:2cqw;transform:translateX(-50%);display:flex;align-items:center;gap:1cqw;padding:1.1cqw 2cqw;
+ border-radius:4cqw;background:#14161bf5;border:.1cqw solid #ffffff1c;font-size:calc(1.5*var(--u))}
+.toast svg{width:2.2cqw;height:2.2cqw;color:#ffb340}
+.sim{position:absolute;left:50%;bottom:5cqw;transform:translateX(-50%);padding:1.2cqw 2.2cqw;border-radius:4cqw;background:#000b;
+ font-size:calc(1.5*var(--u));white-space:nowrap;display:flex;gap:.8cqw;align-items:center}
+.pick{position:absolute;inset:0;z-index:55;opacity:0;pointer-events:none;transition:opacity .3s}.pick.on{opacity:1}.live .pick.on{pointer-events:auto}
+.top{position:absolute;z-index:20;left:5cqw;right:5cqw;top:3.2cqw;display:flex;justify-content:space-between;align-items:baseline}
+.top b{font-size:2.6cqw;font-weight:690;letter-spacing:-.025em}.top span{font-size:1.6cqw;color:#ffffffc0;font-variant-numeric:tabular-nums}
+.tabs{position:absolute;z-index:20;left:5cqw;top:7.8cqw;display:flex;gap:2.4cqw;font-size:1.6cqw;font-weight:600;color:#ffffff70}.tabs .on{color:#fff}
+.g{position:absolute;left:0;top:0;border-radius:.8cqw;overflow:hidden;background:#15171c;cursor:pointer;
+ transition:transform .36s var(--ease),filter .25s,opacity .25s,box-shadow .2s;transform-origin:50% 50%}
+.g img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.nm{position:absolute;inset:0;padding:1cqw;display:flex;align-items:flex-end;font-size:1.5cqw;font-weight:700;background:linear-gradient(160deg,var(--g),#0b0c10)}
+.g.f{box-shadow:0 0 0 .3cqw #fff,0 1.4cqw 3.4cqw #000c}
+.ck{position:absolute;right:.7cqw;top:.7cqw;width:2.3cqw;height:2.3cqw;border-radius:50%;background:#0a7cff;box-shadow:0 .2cqw .8cqw #0006;display:grid;place-items:center;opacity:0;scale:.4;transition:.2s}
+.ck svg{width:62%;fill:none;stroke:#fff;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}.sel .ck{opacity:1;scale:1}
+.foot{position:absolute;z-index:20;left:5cqw;right:5cqw;bottom:0;padding:3cqw 0 1.9cqw;display:flex;justify-content:space-between;align-items:center;font-size:1.4cqw;color:#ffffffc0}
+.foot b{font-size:1.9cqw;color:#fff}.foot div{display:flex;gap:2cqw}.foot span{display:inline-flex;align-items:center;gap:.6cqw}
+.key{display:inline-grid;place-items:center;width:2cqw;height:2cqw;border-radius:50%;border:.13cqw solid #ffffffa0;color:#fff;font-size:1.1cqw;font-weight:700;font-style:normal}
+.key.w{width:auto;border-radius:.6cqw;padding:0 .6cqw}
+.calm *{transition-duration:.01s!important;animation-duration:.01s!important}
+</style></head><body><div class="page" data-variant="prototype" data-title="Full prototype">
+<div class="lang"><button data-l="en">English</button><button data-l="pt">Português</button></div><h1>Full prototype</h1>
+<p>This is the whole app: click the screen and use it as you would on the TV, with a gamepad or the keyboard. Appearance, Button icons, Sort by, Choose games and Language really work. Games, hours and battery are sample data.</p>
+<div id="live"></div>
+<div class="keys"><span><b>Arrows</b> navigate</span><span><b>Enter</b> A</span><span><b>Esc</b> B</span><span><b>X</b> game options</span>
+<span><b>M</b> Menu, settings</span><span><b>V</b> View, controller</span><span><b>Q</b> and <b>E</b> LB and RB</span><span><b>H</b> back from a game (Menu + View)</span></div>
+<h2>All screens</h2><p>Click one to open it in the prototype above.</p><div class="grid" id="grid"></div>
+</div><script>
+const STEAM='https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/',VI='https://www.rockstargames.com/VI/_next/static/media/';
+// c: main cover colour; b: background brightness, lower for white art; z: zoom for logos with empty margins. Games without a logo image show their name instead.
+const G=[
+{id:'fh6',name:'Forza Horizon 6',c:'#b3262e',b:.2,cover:STEAM+'2483190/711e39803402def82a90e1f31578c64744f952f3/library_capsule.jpg',hero:STEAM+'2483190/3eeb9970d8a8b6634d114b43e0edba78a7ee1eb6/library_hero.jpg'},
+{id:'fc27',name:'EA SPORTS FC 27',c:'#3f7fae',cover:STEAM+'4080220/81210d536b70c14e4cf9725f3f03d82bf64e5e25/library_capsule.jpg',hero:STEAM+'4080220/98909665528dc40a7d43fd3dd6edc8088ed98c44/library_hero.jpg'},
+{id:'rdr2',name:'Red Dead Redemption 2',c:'#b3121a',cover:STEAM+'1174180/library_600x900.jpg',hero:STEAM+'1174180/library_hero.jpg',logo:[STEAM+'1174180/logo.png']},
+{id:'split',name:'Split Fiction',c:'#2f8fa8',cover:STEAM+'2001120/f9b802097eff97ac7edcc92f864d4b9a91516b67/library_600x900.jpg',hero:STEAM+'2001120/a8332cc05ec2fd0210ba39d19b7e2dc0ba93f135/library_hero.jpg',logo:[STEAM+'2001120/logo.png']},
+{id:'gta6',name:'Grand Theft Auto VI',c:'#a8508f',z:1.8,cover:VI+'GTAVI_FOB_StandardEdition_Desktop.09clbpu8-nv8i.jpg',hero:VI+'launch-trailer.0.fbrrtu5j-9_.jpg',logo:[VI+'logo_vi.02gnpy7k4ozcz.png',VI+'logo_gta.0_~y3s2ni8fbj.png']},
+...[[1145360,'Hades','#7e3b23'],[1245620,'Elden Ring','#8a7434'],[620,'Portal 2','#4d86a8'],[268910,'Cuphead','#b39300'],[1426210,'It Takes Two','#cf9d5e']].map(([n,name,c])=>
+ ({id:'s'+n,name,c,off:1,cover:`${STEAM}${n}/library_600x900.jpg`,hero:`${STEAM}${n}/library_hero.jpg`,logo:[`${STEAM}${n}/logo.png`]})),
+...[['Minecraft','#4f8a3c'],['Roblox','#5a6070'],['Discord','#5865c0'],['Browser','#2f6f9a']].map(([name,c])=>({id:name,name,c,off:1,pc:1}))];
+G[4].pc=1;
+const LAST=['today','yesterday','3 days ago','5 days ago','1 week ago'];
+G.forEach((g,i)=>{g.h=[34,112,87,14,21][i]??0;g.last=LAST[i]??'never opened'});
+const PAD=`<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7.4 6C4.3 6 2.6 9 2 13.200c-.5 3.300.3 5.300 2 5.300 1.800 0 2.700-1.800 4-3.500h8c1.300 1.700 2.200 3.500 4 3.500 1.700 0 2.500-2 2-5.300C21.400 9 19.700 6 16.600 6c-1.200 0-1.700.7-2.600.7h-4C9.100 6.700 8.600 6 7.400 6Z"/></svg>`;
+const PADOFF=PAD.replace('</svg>','<path d="M4 3.500 20.500 21" stroke="#0b0c10" stroke-width="4.500"/><path d="M4 3.500 20.500 21" stroke="#ff6961" stroke-width="2" stroke-linecap="round"/></svg>');
+const SH={ps:{A:'<path d="M5 5l14 14M19 5L5 19"/>',B:'<circle cx="12" cy="12" r="8"/>',X:'<rect x="5" y="5" width="14" height="14"/>'}};
+const MENU='<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',VIEW='<svg viewBox="0 0 24 24"><path d="M9 9h11v11H9zM15 9V4H4v11h5"/></svg>';
+const CFG=()=>[
+['Display',[['Open automatically on the TV',['On','Off']],['Known displays',null,'displays'],['Delay before opening',['None','5 s','10 s'],1],['Best resolution and refresh rate',['On','Off']],['HDR',['On','Off']]]],
+['Games',[['Steam',['On','Off']],['Choose games',null,'choose'],['Sort by',['Last played','A to Z','Most played']]]],
+['Controller',[['Hold the Xbox button',['Back to the launcher','Close game','Do nothing']],['Button icons',['Automatic','Xbox','PlayStation']],['Low battery warning',['At 20%','At 10%','Never']]]],
+['Appearance',[['Language',['English','Português']],['Animations',['Full','Reduced']],['Text size',['Normal','Large']],['Sounds',['Off','On']]]],
+['System',[['Audio when opening',['Switch to the TV','Leave as is']],['Start with Windows',['On','Off']],['Minimize when the mouse moves',['On','Off']]]]
+].flatMap(([g,r])=>r.map(([t,o,x])=>({g,t,o,i:typeof x==='number'?x:0,sub:typeof x==='string'?x:null})));
+// Text is written in English; tx() turns it into Portuguese and tr() applies the chosen language to a tree.
+const PT={"Launcher prototype": "Protótipo completo do launcher", "Full prototype": "Protótipo completo", "This is the whole app: click the screen and use it as you would on the TV, with a gamepad or the keyboard. Appearance, Button icons, Sort by, Choose games and Language really work. Games, hours and battery are sample data.": "É o app inteiro: clique na tela e use como na TV, com o joystick ou o teclado. As mudanças em Aparência, Ícones, Ordem, Escolher jogos e Idioma funcionam de verdade. Jogos, horas e bateria são exemplos.", "Arrows": "Setas", "navigate": "navegar", "game options": "opções do jogo", "Menu, settings": "Menu, configurações", "View, controller": "View, controle", "and": "e", "LB and RB": "LB e RB", "back from a game (Menu + View)": "voltar do jogo (Menu + View)", "All screens": "Todas as telas", "Click one to open it in the prototype above.": "Clique em uma para abri-la no protótipo acima.", "Browser": "Navegador", "today": "hoje", "yesterday": "ontem", "3 days ago": "há 3 dias", "5 days ago": "há 5 dias", "1 week ago": "há 1 semana", "never opened": "nunca aberto", "Display": "Tela", "Open automatically on the TV": "Abrir sozinho na TV", "On": "Ligado", "Off": "Desligado", "Known displays": "Telas conhecidas", "Delay before opening": "Espera antes de abrir", "None": "Nenhuma", "Best resolution and refresh rate": "Melhor resolução e Hz", "Games": "Jogos", "Choose games": "Escolher jogos", "Sort by": "Ordem", "Last played": "Último jogado", "A to Z": "A a Z", "Most played": "Mais jogado", "Controller": "Controle", "Hold the Xbox button": "Segurar o botão Xbox", "Back to the launcher": "Voltar ao launcher", "Close game": "Fechar o jogo", "Do nothing": "Não fazer nada", "Button icons": "Ícones dos botões", "Automatic": "Automático", "Low battery warning": "Avisar bateria baixa", "At 20%": "Em 20%", "At 10%": "Em 10%", "Never": "Nunca", "Appearance": "Aparência", "Language": "Idioma", "Animations": "Animações", "Full": "Completas", "Reduced": "Reduzidas", "Text size": "Tamanho do texto", "Large": "Grande", "Sounds": "Sons", "System": "Sistema", "Audio when opening": "Áudio ao abrir", "Switch to the TV": "Mudar para a TV", "Leave as is": "Não mexer", "Start with Windows": "Iniciar com o Windows", "Minimize when the mouse moves": "Minimizar ao mexer o mouse", "Desk monitor": "Monitor da mesa", "Living room TV": "TV da sala", "Is this display the monitor or the TV?": "Esta tela é o monitor ou a TV?", "The launcher only opens by itself on the TV. You are asked once for each new display.": "O launcher só abre sozinho na TV. A pergunta aparece uma vez para cada tela nova.", "It's the TV": "É a TV", "It's the monitor": "É o monitor", "All set": "Pronto", "The launcher won't open by itself on this monitor. Connect the PC to the TV to continue.": "O launcher não vai abrir sozinho neste monitor. Ligue o PC na TV para continuar.", "Close": "Fechar", "What do you want to do?": "O que você quer fazer?", "Put the PC to sleep": "Suspender o PC", "Shut down the PC": "Desligar o PC", "Exit the launcher": "Sair do launcher", "To show it again, go to Settings, Games, Choose games.": "Para mostrar de novo, use Configurações, Jogos, Escolher jogos.", "Hide this game": "Ocultar este jogo", "Cancel": "Cancelar", "Steam may be asking for a sign-in, an update or a cloud save choice.": "A Steam pode estar pedindo login, atualização ou uma escolha de salvamento na nuvem.", "Open Big Picture": "Abrir o Big Picture", "Try again": "Tentar de novo", "Back": "Voltar", "Resume": "Continuar", "See other games": "Ver outros jogos", "Unsaved progress may be lost.": "O progresso não salvo pode se perder.", "Forcing it to close ends the game right away, without saving.": "Forçar o fechamento encerra o jogo na hora, sem salvar.", "Keep waiting": "Esperar mais", "Force close": "Forçar o fechamento", "Close it and open the other": "Fechar e abrir o outro", "No games in the launcher": "Nenhum jogo no launcher", "Choose from your Steam games and the programs installed on this PC.": "Escolha entre os jogos da Steam e os programas instalados neste PC.", "Open settings": "Abrir configurações", "The launcher only opens by itself on displays marked as TV.": "O launcher abre sozinho só nas telas marcadas como TV.", "Running": "Em andamento", "All": "Todos", "PC programs": "Programas do PC", "Remove": "Tirar", "Show": "Mostrar", "Category": "Categoria", "Done": "Concluir", "Xbox controller": "Controle Xbox", "USB, charging": "USB, carregando", "Play": "Jogar", "Options": "Opções", "Settings": "Configurações", "Power or exit": "Desligar ou sair", "No controller": "Nenhum controle", "Press its center button to connect.": "Aperte o botão central dele para conectar.", "Battery": "Bateria", "Time left, about": "Restam cerca de", "Stick drift": "Folga dos analógicos", "This session": "Nesta sessão", "Closing the game": "Fechando o jogo", "The game is running here.": "Aqui o jogo está rodando.", "for 1 second goes back to the launcher": "por 1 segundo volta ao launcher", "First time on a display": "Primeira vez em uma tela", "One question per new display.": "Uma única pergunta por tela nova.", "On first use and in Settings.": "Na primeira vez e em Configurações.", "Choose games: PC programs": "Escolher jogos: programas do PC", "GTA VI is listed here because it isn't on Steam.": "O GTA VI entra aqui por não estar na Steam.", "Main screen": "Tela principal", "Opens with the last played game in the center.": "O último jogado abre no centro.", "Button hints": "Ajuda dos botões", "Shows after a few idle seconds and hides when you navigate.": "Aparece após alguns segundos parado e some ao navegar.", "Red Dead Redemption 2 selected": "Red Dead Redemption 2 em destaque", "Background and glow follow the game.": "O fundo e a luz mudam com o jogo.", "Split Fiction selected": "Split Fiction em destaque", "Grand Theft Auto VI selected": "Grand Theft Auto VI em destaque", "With 2 games": "Com 2 jogos", "With 3 games": "Com 3 jogos", "Game without cover art": "Jogo sem capa", "A card with its name and a color.": "Cartão com o nome e uma cor.", "Controller card": "Cartão do controle", "View opens and closes it.": "View abre e fecha.", "Two controllers": "Dois controles", "The corner shows the battery of the last one used.": "O canto mostra a bateria do último usado.", "Game options": "Opções do jogo", "X button.": "Botão X.", "Sleep, shut down or exit": "Suspender, desligar ou sair", "B button.": "Botão B.", "Settings: Display": "Configurações: Tela", "Settings: Games": "Configurações: Jogos", "Settings: Controller": "Configurações: Controle", "Settings: Appearance": "Configurações: Aparência", "Settings: System": "Configurações: Sistema", "Switches between monitor and TV.": "Troca entre monitor e TV.", "Large text and PlayStation icons": "Texto grande e ícones de PlayStation", "Opening a game": "Abrindo o jogo", "The art grows until it fills the screen.": "A arte cresce até cobrir a tela.", "The game didn't open": "O jogo não abriu", "After 60 seconds.": "Depois de 60 segundos.", "Back with a game running": "De volta com o jogo aberto", "Menu + View for 1 second, or the Xbox button.": "Menu + View por 1 segundo, ou o botão Xbox.", "Main screen with a game running": "Tela principal com jogo aberto", "Opening another game while one is running": "Abrir outro com um já aberto", "Confirm closing": "Confirmar o fechamento", "Closing": "Fechando", "The game froze": "O jogo travou", "After 10 seconds without a response.": "Depois de 10 segundos sem resposta.", "Low battery": "Bateria baixa", "Warning in the launcher.": "Aviso no launcher.", "Low battery when opening a game": "Bateria baixa ao abrir um jogo", "No controller connected": "Sem controle", "Only the icon changes, until one connects.": "Só o ícone muda; volta ao normal quando ele conecta.", "No games chosen": "Nenhum jogo escolhido"};
+const RX=[[/^(.+) didn't open$/,'$1 não abriu'],[/^(.+) is still open$/,'$1 ainda está aberto'],[/^(.+) is open$/,'$1 está aberto'],[/^Close (.+)\?$/,'Fechar $1?'],[/^(.+) isn't responding$/,'$1 não respondeu'],
+ [/^Close it before opening (.+)\. Unsaved progress may be lost\.$/,'Feche-o antes de abrir $1. O progresso não salvo pode se perder.'],[/^Resume (.+)$/,'Continuar $1'],[/^1 game in the launcher$/,'1 jogo no launcher'],
+ [/^(\d+) games in the launcher$/,'$1 jogos no launcher'],[/^(\d) · Xbox controller$/,'$1 · Controle Xbox'],[/^L (\S+) · R (\S+)$/,'E $1 · D $2'],[/^Controller battery at 15%\. Plug it in soon$/,'Bateria do controle em 15%. Conecte o cabo em breve'],[/^Controller battery at 15%$/,'Bateria do controle em 15%']];
+const opts=new URLSearchParams(location.hash.slice(1));let lang=opts.get('lang')==='pt'?'pt':'en';const apps=[];
+const tx=t=>{if(lang==='en')return t;const k=t.trim().replace(/\s+/g,' ');let p=PT[k];const h=k.match(/^(\d+) h played · (.+)$/);if(h)p=`${h[1]} h jogadas · ${PT[h[2]]}`;
+ if(!p)for(const[a,b]of RX)if(a.test(k)){p=k.replace(a,b);break}return p?t.match(/^\s*/)[0]+p+t.match(/\s*$/)[0]:t};
+const tr=e=>{const w=document.createTreeWalker(e,NodeFilter.SHOW_TEXT);for(let n;n=w.nextNode();){if(n.parentNode.closest('script,style'))continue;n.en??=n.data;const v=tx(n.en);if(n.data!==v)n.data=v}};
+const setLang=l=>{lang=l;document.documentElement.lang=l==='pt'?'pt-BR':'en';apps.forEach(a=>a.sync());tr(document.body);document.querySelectorAll('.lang button').forEach(b=>b.classList.toggle('on',b.dataset.l===l))};
+const mk=(cls,parent,html='')=>{const e=document.createElement('div');e.className=cls;e.innerHTML=html;parent?.append(e);return e};
+const drop=e=>{e.onerror=()=>e.remove()};
+
+function App(host,init={},live=false){
+ const root=mk('tv '+(live?'live':'still'),host),cfg=CFG();
+ const opt=t=>cfg.find(c=>c.t===t),val=t=>{const c=opt(t);return c.o[c.i]};
+ let n,bare,at,scr,sel,on,tab=0,pk=0,first,running,pads,low,idle,frozen,timers=[],cur=null,flip=0;
+ const screens=[{n:'Desk monitor',tv:0},{n:'Living room TV',tv:1}];
+ root.innerHTML='<img class="bg"><img class="bg"><div class="tone"></div><div class="world"></div><div class="ttl"></div>'+
+  '<div class="hints"></div><div class="dim"></div><div class="over"></div><div class="hud"></div>';
+ const q=s=>root.querySelector(s),bgs=root.querySelectorAll('.bg'),world=q('.world'),over=q('.over');
+ const els=new Map();
+ const list=()=>{let l=G.filter(g=>on.has(g.id)&&(g.pc||val('Steam')==='On'));
+  const o=val('Sort by');if(o==='A to Z')l=[...l].sort((a,b)=>a.name.localeCompare(b.name));if(o==='Most played')l=[...l].sort((a,b)=>b.h-a.h);
+  else if(o==='Last played'&&running)l=[running,...l.filter(g=>g!==running)];return l};
+ const game=()=>list()[at];
+ const ps=()=>val('Button icons')==='PlayStation';
+ const key=k=>`<i class="key" style="font-style:normal">${k==='M'?MENU:k==='V'?VIEW:ps()?`<svg viewBox="0 0 24 24">${SH.ps[k]}</svg>`:k}</i>`;
+ const later=(f,ms)=>{if(live)timers.push(setTimeout(f,ms))};
+ const click=()=>{if(!live||val('Sounds')!=='On')return;const a=App.ac??=new AudioContext(),o=a.createOscillator(),g=a.createGain();
+  o.frequency.value=520;g.gain.setValueAtTime(.05,a.currentTime);g.gain.exponentialRampToValueAtTime(.0001,a.currentTime+.06);o.connect(g).connect(a.destination);o.start();o.stop(a.currentTime+.07)};
+ // Menus share one component: title, text and options as [label, action].
+ const MENUS={
+  setup:()=>({t:'Is this display the monitor or the TV?',p:'The launcher only opens by itself on the TV. You are asked once for each new display.',
+   o:[['It\'s the TV',()=>{first=1;go('choose')}],['It\'s the monitor',()=>go('notTv')]]}),
+  notTv:()=>({t:'All set',p:'The launcher won\'t open by itself on this monitor. Connect the PC to the TV to continue.',o:[['Close',()=>go('setup')]]}),
+  power:()=>({t:'What do you want to do?',o:[['Put the PC to sleep',()=>go('home')],['Shut down the PC',()=>go('home')],['Exit the launcher',()=>go('home')]],b:'home'}),
+  options:()=>({t:game().name,p:'To show it again, go to Settings, Games, Choose games.',o:[['Hide this game',()=>{on.delete(game().id);at=0;go('home')}],['Cancel',()=>go('home')]],b:'home'}),
+  timeout:()=>({t:`${game().name} didn't open`,p:'Steam may be asking for a sign-in, an update or a cloud save choice.',
+   o:[['Open Big Picture',()=>go('home')],['Try again',()=>go('launching')],['Back',()=>go('home')]],b:'home'}),
+  paused:()=>({t:`${running.name} is open`,o:[['Resume',()=>go('playing')],['Close game',()=>go('confirmClose')],['See other games',()=>go('home')]],b:'home'}),
+  confirmClose:()=>({t:`Close ${running.name}?`,p:'Unsaved progress may be lost.',o:[['Cancel',()=>go('paused')],['Close game',()=>go('closing')]],b:'paused'}),
+  frozen:()=>({t:`${running.name} isn't responding`,p:'Forcing it to close ends the game right away, without saving.',o:[['Keep waiting',()=>go('closing')],['Force close',()=>{running=null;at=0;go('home')}]],b:'paused'}),
+  switchGame:()=>({t:`${running.name} is still open`,p:`Close it before opening ${game().name}. Unsaved progress may be lost.`,
+   o:[['Resume '+running.name,()=>go('playing')],['Close it and open the other',()=>{running=null;go('launching')}],['Cancel',()=>go('home')]],b:'home'}),
+  empty:()=>({t:'No games in the launcher',p:'Choose from your Steam games and the programs installed on this PC.',
+   o:[['Choose games',()=>go('choose')],['Open settings',()=>go('config')]]}),
+ };
+ const launchHTML=(g,text)=>`<div class="launch" style="background:linear-gradient(160deg,${g.c},#07080b)"><img class="h" src="${g.hero}"><div class="sh"></div>
+  <div class="lg">${g.logo?`<div class="logo" style="scale:${g.z??1}">${g.logo.map(u=>`<img src="${u}">`).join('')}</div>`:`<strong>${g.name}</strong>`}${text}</div></div>`;
+ const SUB={
+  displays:()=>({t:'Known displays',note:'The launcher only opens by itself on displays marked as TV.',r:screens.map(s=>[s.n,s.tv?'TV':'Monitor',()=>{s.tv^=1}])})};
+ const carousel=()=>{const l=list(),m=l.length;els.forEach((e,id)=>{if(!l.some(g=>g.id===id)){e.style.opacity=0}});
+  l.forEach((g,i)=>{let d=i-at;if(m>=3){const h=Math.floor((m-1)/2);d=((d+h)%m+m)%m-h}
+   const a=Math.abs(d),s=Math.sign(d);let e=els.get(g.id);
+   if(a>4){if(e)e.style.opacity=0;return}
+   if(!e){e=mk('it',world,`<div class="noart" style="--g:${g.c}">${g.name}</div>${bare===g.id?'':`<img src="${g.cover}">`}`);els.set(g.id,e);
+    const im=e.querySelector('img');if(im)drop(im)}
+   e.onclick=()=>{if(!live||scr!=='home')return;if(i===at)press('A');else{at=i;paint()}};
+   Object.assign(e.style,{opacity:1,zIndex:30-a,filter:a?`brightness(${.62-.08*a})`:'none',
+    boxShadow:a?'':`0 1.6cqw 4cqw #0009,0 0 9cqw ${g.c}88`,
+    transform:`translate(-50%,-50%) translate(${s*(a?13+a*9.5:0)}cqw,-3cqw) rotateY(${-s*48}deg) scale(${a?.86-.05*a:1})`})});
+  const g=l[at];if(g&&g!==cur){cur=g;q('.tone').style.backgroundColor=g.c;bgs[flip].classList.remove('on');flip^=1;
+   if(bare!==g.id){bgs[flip].src=g.hero;bgs[flip].style.setProperty('--b',g.b??.42);bgs[flip].classList.add('on')}}
+  q('.ttl').innerHTML=g?`<b>${g.name}</b><small>${g===running?'Running':`${g.h?g.h+' h played · ':''}${g.last}`}</small>`:''};
+ // Game picker: a grid of everything found; A turns a cover on or off.
+ const pick=mk('pick',root,'<div class="top"><b>Choose games</b><span></span></div><div class="tabs"></div><div class="foot"></div>');
+ let cards=null;const TABS=['All','Steam','PC programs'],found=()=>G.filter(g=>!tab||(tab===1?!g.pc:g.pc));
+ const paintPick=()=>{pick.classList.toggle('on',scr==='choose');if(scr!=='choose')return;
+  cards??=G.map((g,i)=>{const e=mk('g',pick,`<div class="nm" style="--g:${g.c}">${g.name}</div>${g.cover?`<img src="${g.cover}">`:''}<div class="ck"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>`);
+   const im=e.querySelector('img');if(im)drop(im);e.onclick=()=>{const p=found().indexOf(g);if(p===pk)press('A');else{pk=p;paint()}};return e});
+  const v=found(),C=7,w=11.2,ph=w*1.5+1.9,row=Math.floor(pk/C),sc=Math.max(0,Math.min(row,Math.ceil(v.length/C)-2))*ph;
+  cards.forEach((e,i)=>{const g=G[i],p=v.indexOf(g),f=p===pk,o=on.has(g.id),y=Math.floor(p/C)*ph-sc,show=p>=0&&y>-1;e.classList.toggle('f',f);e.classList.toggle('sel',o);
+   Object.assign(e.style,{width:w+'cqw',height:w*1.5+'cqw',opacity:show?1:0,pointerEvents:show?'auto':'none',zIndex:f?5:1,
+    transform:p<0?'translate(45cqw,60cqw)':`translate(${5+p%C*(w+1.93)}cqw,${12.4+y}cqw) scale(${f?1.07:1})`,filter:o?'none':`brightness(${f?.75:.38}) saturate(.35)`})});
+  pick.querySelector('.top span').textContent=on.size===1?'1 game in the launcher':on.size+' games in the launcher';
+  pick.querySelector('.tabs').innerHTML=TABS.map((t,i)=>`<span class="${i===tab?'on':''}">${t}</span>`).join('');
+  const g=v[pk],w2=t=>`<i class="key w">${t}</i>`;pick.querySelector('.foot').innerHTML=`<b>${g.name}</b><div><span>${key('A')}${on.has(g.id)?'Remove':'Show'}</span><span>${w2(ps()?'L1':'LB')}${w2(ps()?'R1':'RB')}Category</span><span>${key('B')}Done</span></div>`};
+ const PADS=()=>[{n:ps()?'DualSense':'Xbox controller',c:'Bluetooth',b:low?15:82,r:low?'2 h':'14 h'},{n:ps()?'Xbox controller':'DualSense',c:'USB, charging',b:40,r:null}].slice(0,pads);
+ const paint=()=>{const M=MENUS[scr]?.(),main=!M&&!['config','displays','choose','playing'].includes(scr);
+  root.classList.toggle('big-text',val('Text size')==='Large');root.classList.toggle('calm',val('Animations')==='Reduced');
+  carousel();paintPick();world.style.opacity=q('.ttl').style.opacity=main?1:0;
+  q('.dim').style.display=scr==='home'?'none':'block';
+  q('.dim').style.background=M?'#07080b80':scr==='card'?'#07080b80':'#07080b90';
+  q('.hud').style.display=['launching','closing','playing','choose'].includes(scr)?'none':'flex';
+  q('.hud').innerHTML=`<span>20:42</span>${pads?`<span class="pad ${low?'low':''}">${PAD}${low?15:82}%</span>`:`<span class="pad off">${PADOFF}</span>`}`;
+  q('.hints').classList.toggle('on',scr==='home'&&idle);
+  q('.hints').innerHTML=`<span>${key('A')}${game()===running&&running?'Resume':'Play'}</span><span>${key('X')}Options</span><span>${key('M')}Settings</span><span>${key('V')}Controller</span><span>${key('B')}Power or exit</span>`;
+  let h='';
+  if(M)h=`<div class="menu"><h3>${M.t}</h3>${M.p?`<p>${M.p}</p>`:''}<div class="ops">${M.o.map(([t],i)=>`<div class="op ${i===sel?'f':''}" data-i="${i}">${t}</div>`).join('')}</div></div>`;
+  if(scr==='config'){const c=cfg[sel],gs=[...new Set(cfg.map(x=>x.g))];
+   h=`<div class="nav">${gs.map(g=>`<span class="${g===c.g?'on':''}">${g}</span>`).join('')}</div><div class="rows">${cfg.map((x,i)=>x.g!==c.g?'':
+    `<div class="rw ${i===sel?'f':''}" data-i="${i}"><span>${x.t}</span><span class="val ${x.sub?'enter':''}">${x.sub?(x.sub==='displays'?screens.length:on.size):x.o[x.i]}</span></div>`).join('')}</div>`}
+  if(SUB[scr]){const s=SUB[scr]();h=`<div class="nav">${[...new Set(cfg.map(x=>x.g))].map(g=>`<span class="${g===('Display')?'on':''}">${g}</span>`).join('')}</div>
+   <div class="rows"><h3>${s.t}</h3>${s.r.map(([a,b],i)=>`<div class="rw ${i===sel?'f':''}" data-i="${i}"><span>${a}</span><span class="val ">${b}</span></div>`).join('')}<div class="note">${s.note}</div></div>`}
+  if(scr==='card')h=`<div class="cards">${pads?'':'<div class="card"><h4>No controller</h4><p style="margin-bottom:0">Press its center button to connect.</p></div>'}${PADS().map((p,i)=>`<div class="card"><h4>${pads>1?i+1+' · ':''}${p.n}</h4><p>${p.c}</p><div class="meter ${p.b<=20?'low':''}"><i style="width:${p.b}%"></i></div>
+   <div class="kv"><span>Battery</span><b>${p.b}%</b></div>${p.r?`<div class="kv"><span>Time left, about</span><b>${p.r}</b></div>`:''}${i?'':`<div class="kv"><span>Stick drift</span><b class="dr">L 1% · R 2%</b></div><div class="kv"><span>This session</span><b>1 h 20</b></div>`}</div>`).join('')}</div>`;
+  if(scr==='launching')h=launchHTML(game(),'<div class="bar"><i></i></div>')+(low?`<div class="toast">${PAD}Controller battery at 15%</div>`:'');
+  if(scr==='closing')h=launchHTML(running,'Closing the game<div class="bar"><i></i></div>');
+  if(scr==='playing')h=launchHTML(running,'')+`<div class="sim">The game is running here. ${key('M')}+${key('V')} for 1 second goes back to the launcher</div>`;
+  if(scr==='home'&&low&&!idle)h=`<div class="toast">${PAD}Controller battery at 15%. Plug it in soon</div>`;
+  over.style.pointerEvents=h&&scr!=='home'?'auto':'none';
+  if(over.dataset.h!==h){over.dataset.h=h;over.innerHTML=h}
+  tr(root)};
+ over.onclick=e=>{const r=e.target.closest('[data-i]');if(!live||!r)return;const i=+r.dataset.i;if(i===sel||MENUS[scr]){sel=i;press('A')}else{sel=i;paint()}};
+ const wake=()=>{timers.forEach(clearTimeout);timers=[];if(live)idle=false;if(scr==='home')later(()=>{idle=true;paint()},3000)};
+ const go=(s,keep)=>{if(s==='home'&&!list().length)s='empty';
+  if(s==='launching'&&running&&running!==game())s='switchGame';
+  scr=s;if(!keep)sel=0;wake();
+  if(s==='launching')later(()=>{running=game();at=val('Sort by')==='Last played'?0:at;go('playing')},2600);
+  if(s==='closing')later(()=>{if(frozen){go('frozen')}else{running=null;at=0;go('home')}},1800);
+  paint()};
+ const press=(b,dx=0,dy=0)=>{click();const M=MENUS[scr]?.();
+  if(b==='H'){if(scr==='playing')go('paused');return}
+  if(scr==='playing'||scr==='closing')return;
+  if(scr==='choose'){const v=found(),C=7;
+   if(b==='D'){const t=pk+dx+dy*C;if(dy>0&&t>=v.length&&Math.floor(pk/C)<Math.floor((v.length-1)/C))pk=v.length-1;else if(t>=0&&t<v.length)pk=t}
+   if(b==='A'){const i=v[pk].id;on.has(i)?on.delete(i):on.add(i);at=0}
+   if(b==='L'||b==='R'){tab=(tab+(b==='R'?1:2))%3;pk=0}
+   if(b==='B'){if(first){first=0;return go('home')}go('config');sel=cfg.findIndex(c=>c.sub==='choose')}return paint()}
+  if(scr==='launching'){if(b==='B')go('home');return}
+  if(b==='D'){const cnt=M?M.o.length:SUB[scr]?SUB[scr]().r.length:cfg.length;
+   if(scr==='home'){const m=list().length,d=dx||dy;if(m<3)at=Math.max(0,Math.min(m-1,at+d));else at=(at+d+m)%m;wake()}
+   else if(scr==='config'&&dx){const c=cfg[sel];if(c.o){c.i=(c.i+dx+c.o.length)%c.o.length;if(c.t==='Language')return setLang(c.i?'pt':'en')}else if(dx>0)return go(c.sub);
+     at=Math.min(at,Math.max(0,list().length-1))}
+   else if(SUB[scr]&&dx)SUB[scr]().r[sel]?.[2]();
+   else if(dy&&cnt)sel=Math.max(0,Math.min(cnt-1,sel+dy));return paint()}
+  if(b==='A'){if(M)return M.o[sel]?.[1]();if(scr==='home')return go(game()===running?'playing':'launching');
+   if(scr==='config')return press('D',1);if(SUB[scr]){SUB[scr]().r[sel]?.[2]();return paint()}if(scr==='card')return go('home')}
+  if(b==='B'){if(M)return M.b&&go(M.b);if(scr==='home')return go('power');if(scr==='config'||scr==='card')return go('home');
+   if(SUB[scr]){const s=scr;go('config');sel=cfg.findIndex(c=>c.sub===s);return paint()}}
+  if(scr==='home'){if(b==='X')go('options');if(b==='M')go('config');if(b==='V')go('card')}
+  else if((b==='M'&&scr==='config')||(b==='V'&&scr==='card'))go('home')};
+ const load=s=>{n=s.n??5;bare=s.bare;els.forEach(e=>e.remove());els.clear();on=new Set(G.slice(0,n).filter(g=>!g.off&&!s.hidden?.includes(g.id)).map(g=>g.id));tab=s.tab??0;pk=0;first=s.first;at=s.at??0;pads=s.pads??1;low=!!s.low;frozen=!!s.frozen;idle=!!s.idle;cur=null;
+  const f=CFG();cfg.forEach((c,i)=>c.i=f[i].i);opt('Language').i=lang==='pt'?1:0;Object.entries(s.set??{}).forEach(([t,v])=>{opt(t).i=opt(t).o.indexOf(v)});
+  running=s.run?G[0]:null;sel=0;const ix=s.cat?cfg.findIndex(c=>c.g===s.cat):0;go(s.s??'home');sel=ix;if(s.idle){idle=true}paint()};
+ load(init);const api={sync(){opt('Language').i=lang==='pt'?1:0;paint()},root,press,load,state:()=>({scr,at,sel,running:running?.name,count:list().length,idle})};apps.push(api);return api}
+
+const ALL=[
+['First time on a display','One question per new display.',{s:'setup'}],
+['Choose games','On first use and in Settings.',{s:'choose'}],['Choose games: PC programs','GTA VI is listed here because it isn\'t on Steam.',{s:'choose',tab:2}],
+['Main screen','Opens with the last played game in the center.',{}],
+['Button hints','Shows after a few idle seconds and hides when you navigate.',{idle:1}],
+['Red Dead Redemption 2 selected','Background and glow follow the game.',{at:2}],['Split Fiction selected','',{at:3}],['Grand Theft Auto VI selected','',{at:4}],
+['With 2 games','',{n:2}],['With 3 games','',{n:3}],
+['Game without cover art','A card with its name and a color.',{at:4,bare:'gta6'}],
+['Controller card','View opens and closes it.',{s:'card'}],
+['Two controllers','The corner shows the battery of the last one used.',{s:'card',pads:2}],
+['Game options','X button.',{s:'options'}],
+['Sleep, shut down or exit','B button.',{s:'power'}],
+['Settings: Display','',{s:'config',cat:'Display'}],['Settings: Games','',{s:'config',cat:'Games',hidden:['gta6']}],
+['Settings: Controller','',{s:'config',cat:'Controller'}],['Settings: Appearance','',{s:'config',cat:'Appearance'}],
+['Settings: System','',{s:'config',cat:'System'}],
+['Known displays','Switches between monitor and TV.',{s:'displays'}],
+['Large text and PlayStation icons','',{idle:1,set:{'Text size':'Large','Button icons':'PlayStation'}}],
+['Opening a game','The art grows until it fills the screen.',{s:'launching',at:2}],
+['The game didn\'t open','After 60 seconds.',{s:'timeout'}],
+['Back with a game running','Menu + View for 1 second, or the Xbox button.',{s:'paused',run:1}],
+['Main screen with a game running','',{run:1}],
+['Opening another game while one is running','',{s:'switchGame',run:1,at:1}],
+['Confirm closing','',{s:'confirmClose',run:1}],['Closing','',{s:'closing',run:1}],
+['The game froze','After 10 seconds without a response.',{s:'frozen',run:1,frozen:1}],
+['Low battery','Warning in the launcher.',{low:1}],['Low battery when opening a game','',{s:'launching',at:4,low:1}],
+['No controller connected','Only the icon changes, until one connects.',{pads:0}],['No games chosen','',{s:'empty',n:0}]];
+const one=opts.get('screen');if(one!==null){document.body.innerHTML='';document.body.style.overflow='hidden';const a=App(document.body,ALL[+one][2]);a.root.style.borderRadius=0;setLang(lang);throw'single screen'}
+const app=App(document.getElementById('live'),{},true);app.root.tabIndex=0;
+const KEYS={ArrowLeft:['D',-1,0],ArrowRight:['D',1,0],ArrowUp:['D',0,-1],ArrowDown:['D',0,1],Enter:['A'],Escape:['B'],Backspace:['B'],x:['X'],m:['M'],v:['V'],h:['H'],q:['L'],e:['R']};
+app.root.addEventListener('keydown',e=>{const k=KEYS[e.key.length===1?e.key.toLowerCase():e.key];if(!k||e.ctrlKey||e.metaKey||e.altKey)return;app.press(...k);e.preventDefault();e.stopPropagation()});
+const grid=document.getElementById('grid');
+ALL.forEach(([t,d,s])=>{const e=mk('shot',grid);App(e,s);e.insertAdjacentHTML('beforeend',`<span>${t}</span><small>${d}</small>`);
+ e.onclick=()=>{app.load(s);app.root.focus({preventScroll:true});app.root.scrollIntoView({behavior:'smooth',block:'center'})}});
+// Gamepad: A, B and X on press; Menu and View on release, so holding both for 1 s can mean "back to the launcher".
+let was=[],dir='',next=0,both=0,used=false;
+const poll=t=>{const p=[...navigator.getGamepads?.()??[]].find(Boolean);if(p){const now=p.buttons.map(b=>b.pressed),x=p.axes[0]||0,y=p.axes[1]||0;
+ [[0,'A'],[1,'B'],[2,'X'],[4,'L'],[5,'R']].forEach(([i,k])=>{if(now[i]&&!was[i])app.press(k)});
+ if(now[8]&&now[9]){both||=t;used=true;if(both>0&&t-both>1000){both=Infinity;app.press('H')}}else both=0;
+ [[9,'M'],[8,'V']].forEach(([i,k])=>{if(!now[i]&&was[i]&&!used)app.press(k)});if(!now[8]&&!now[9])used=false;
+ const d=now[14]||x<-.55?'-1,0':now[15]||x>.55?'1,0':now[12]||y<-.55?'0,-1':now[13]||y>.55?'0,1':'';
+ if(d!==dir){dir=d;next=0}if(d&&t>=next){next=t+(next?110:380);app.press('D',...d.split(',').map(Number))}
+ const pc=(a,b)=>Math.round(Math.hypot(p.axes[a]||0,p.axes[b]||0)*100)+'%';app.root.querySelectorAll('.dr').forEach(e=>e.textContent=tx(`L ${pc(0,1)} · R ${pc(2,3)}`));
+ was=now}requestAnimationFrame(poll)};requestAnimationFrame(poll);
+window.proto=app;document.querySelectorAll('.lang button').forEach(b=>b.onclick=()=>setLang(b.dataset.l));setLang(lang);
+</script></body></html>
