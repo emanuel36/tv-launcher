@@ -1,6 +1,6 @@
 # Decisions
 
-History of the design conversation, all on 2026-12-24.
+History of the design conversation, on 2026-12-24 and 2026-12-25.
 
 ## Why this exists
 
@@ -31,7 +31,8 @@ simplicity.
 - **No controller:** a full-screen message was rejected. The user wants only a mark on the icon.
 - **Choose games:** requested by the user. It replaced a hidden games list and a shortcuts folder
   as the main way to add games.
-- **Languages:** the launcher supports English and Portuguese. The repository is in English only.
+- **Languages:** the launcher supports English and Portuguese (Spanish came later). The repository
+  is in English only.
 - **Sample games:** the five in the prototype were picked by the user: Forza Horizon 6, EA SPORTS
   FC 27, Red Dead Redemption 2, Split Fiction and Grand Theft Auto VI. The last one had no PC
   version announced in December 2026.
@@ -51,3 +52,26 @@ rate, HDR and navigation sounds. They turned off the screen saver, since the TV 
 - **Bright art:** white covers made text hard to read, so their backgrounds are darkened more.
 - **Second game:** opening one while another is running asks before closing the first.
 - **Polling rate:** dropped, since no reliable way to read it was found.
+
+## Changes after the feasibility review
+
+Proposed after `docs/windows-checks.md` was written, and accepted by the user on 2026-12-25:
+
+1. **Battery:** bars without a number for controllers that only report a level.
+2. **Xbox button:** holding it does nothing by default. Replaced on the same day, see below.
+3. **Sleep and Shut down:** ask for confirmation when a game is running.
+4. **Mouse:** minimizes the launcher only on displays that start automatically.
+5. **Big Picture:** only Menu + View returns to the launcher.
+6. **Closing a game:** a question from the game itself comes to the front.
+7. **B while a game opens:** goes to the main screen, and the game takes the screen when ready.
+
+## How it opens, and languages
+
+Asked for by the user on 2026-12-25:
+
+- **Xbox button:** a tap opens the launcher on any display. What it does in each situation was
+  proposed as a table and accepted. The hold and its setting were removed, since Windows uses it.
+- **Known displays:** the question "monitor or TV?" was dropped. New displays are added to the list,
+  and each one has "Start automatically in full screen", off at first.
+- **Not chosen:** Menu + View as the main way to open, and opening when the controller connects.
+- **Languages:** Spanish was added. The default became the system language instead of English.

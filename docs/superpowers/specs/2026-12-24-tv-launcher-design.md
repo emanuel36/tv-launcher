@@ -1,7 +1,8 @@
 # TV Launcher: design
 
 **Status:** approved by the user on 2026-12-24, together with the prototype. Nothing has been tested
-on Windows.
+on Windows. How it opens, the languages and some behaviors changed on 2026-12-25; the changes are
+listed in `docs/decisions.md`.
 
 Items marked **(proposal)** were decided by the author and approved along with the design. The
 interactive prototype with every screen is `docs/mockups/prototype.html`. If it and this text
@@ -10,7 +11,8 @@ disagree, the prototype wins on looks and this text wins on behavior.
 ## Goal
 
 When the PC is on the TV, a launcher opens fullscreen by itself and the user picks a game with the
-gamepad. On the desk monitor, nothing shows. It replaces Playnite, which does far more than needed.
+gamepad. On the desk monitor, nothing shows unless the user taps the Xbox button. It replaces
+Playnite, which does far more than needed.
 
 **What the user asked for**
 - A very modern design that works with 2 or 3 games and with many.
@@ -20,13 +22,13 @@ gamepad. On the desk monitor, nothing shows. It replaces Playnite, which does fa
 - An interactive screen to choose the games.
 - Objective, clean and only what is needed.
 - Simpler and more efficient than Playnite, preferably in Rust, for Windows.
-- English, with support for English and Portuguese.
+- English, Portuguese and Spanish, following the system language.
 
 **Out of scope:** plugins, themes, metadata editing, a store, the mouse as a main input, other
 operating systems.
 
-**It fails if it:** opens on the desk monitor, needs a keyboard on the couch, weighs on a running
-game, or leaves the user stuck outside the launcher after closing a game.
+**It fails if it:** opens by itself on the desk monitor, needs a keyboard on the couch, weighs on a
+running game, or leaves the user stuck outside the launcher after closing a game.
 
 ## Context from the user
 
@@ -38,28 +40,52 @@ game, or leaves the user stuck outside the launcher after closing a game.
 
 | Group | Features |
 |---|---|
-| Open and close | Only on the TV; start on the last game; return when a game closes |
+| Open and close | Xbox button; by itself on chosen displays; last game first; return after a game |
 | Open and close | Sleep or shut down from the controller; make way for the mouse |
 | Games | Automatic covers; hide; choose games; hours and last session |
-| Controller | Battery and connection; hold the Xbox button in a game; several controllers |
+| Controller | Battery and connection; Xbox button in a game; several controllers |
 | TV and sound | Sound on the TV; best resolution and refresh rate; HDR; navigation sounds |
 | Look | Ambient color from the cover; transition when opening a game; clock |
-| Language | English and Portuguese |
+| Language | English, Portuguese and Spanish |
 
 **Declined:** favorites, jump by letter, random game, video apps, outdated game warning, controller
 test page, vibration while navigating, screen saver, video on the selected game.
 
 ## Behavior
 
-**Recognizing the TV (proposal):** each new display is asked about once, on that display and with
-the controller: "Is this display the monitor or the TV?". Since the two are never on together, the
-first run at the desk marks the monitor and the first run on the TV marks the TV. Settings can
-change it.
+**Known displays:** every display that is connected is added to a list in Settings, without asking
+anything. Each one has "Start automatically in full screen", off for new displays. With it on, the
+launcher opens by itself when that display connects.
+
+**First use:** the first time the launcher opens, it shows Choose games.
+
+**Tap on the Xbox button.** It works on any display, including the desk monitor:
+
+| Situation | What the tap does |
+|---|---|
+| Launcher closed or minimized | Opens it or brings it back |
+| Another screen of the launcher | Goes to the main screen |
+| Main screen | Nothing |
+| In a game opened by the launcher | Shows Resume and Close game |
+| On that menu | Goes back to the game |
+| A game is opening or closing | Nothing |
+| Big Picture is open | Nothing; Steam uses the button |
+| Another program is in full screen | Nothing |
+| The tap that turns the controller on | Nothing |
+| PC asleep, off or at sign-in | Nothing |
+
+- **Menu + View for 1 s** is the backup. It opens or returns to the launcher in the same cases, and
+  also from Big Picture and over another program in full screen.
+- **Holding the Xbox button** is not used: Windows uses it for Task View.
+- **Setup on the PC:** Windows must stop opening Game Bar with the controller, and Steam may need
+  its own Xbox button option off. This is done once, with the user. **(proposal)**
 
 **TV session**
-- **Starts** when a display marked as TV becomes active. After the chosen delay, the launcher opens
-  on the last played game. The agent saves the current state, moves the sound to the TV, picks the
-  highest refresh rate at the native resolution and turns HDR on.
+- **Applies** only to displays that start automatically. On the others, the tap just opens the
+  launcher and changes nothing in Windows. **(proposal)**
+- **Starts** when such a display becomes active, after the chosen delay, or when the launcher is
+  opened on it. It opens on the last played game. The agent saves the current state, moves the sound
+  to the TV, picks the highest refresh rate at the native resolution and turns HDR on.
 - **Continues** during a game, while the launcher is minimized, and even if the interface closes to
   free memory. Nothing is undone in those cases.
 - **Ends** with Exit or when the TV is no longer active. The launcher closes; a running game is left
@@ -68,11 +94,12 @@ change it.
   and can only be undone while it is active: at once with Exit, or the next time the TV is back if
   it was turned off. The state is kept on disk, to survive a crash.
 - A failure in sound, refresh rate or HDR does not stop the launcher from opening.
-- **Reopening:** after Exit, Menu + View for 1 s reopens the launcher on the TV. The Start menu
-  shortcut opens it by hand on any display. **(proposal)**
+- **Reopening:** after Exit, a tap on the Xbox button. The Start menu shortcut also opens it by hand
+  on any display. **(proposal)**
 
 **Mouse:** real movement, above a small threshold, minimizes the launcher; any controller button
-brings it back. This does not apply during a game. **(proposal)**
+brings it back. **(proposal)** It only applies on displays that start automatically, and
+never during a game or while Big Picture is open.
 
 **Windows sign-in:** the app only starts after sign-in. If Windows asks for a PIN at startup or
 after sleep, a keyboard is needed. That is solved in Windows, not in the app.
@@ -89,11 +116,14 @@ after sleep, a keyboard is needed. That is solved in Windows, not in the app.
 | View | Controller card |
 
 **During a game**
-- Holding the Xbox button, or Menu + View for 1 s, goes back to the launcher. The Xbox button action
-  can be changed; Menu + View always goes back.
+- A tap on the Xbox button, or Menu + View for 1 s, goes back to the launcher.
 - With a game running, the launcher shows Resume and Close game. **(proposal)**
 - Closing a game always asks first, warning about unsaved progress. The app asks the game to close;
   after 10 s without a response, it offers to force it. **(proposal)**
+- If the game answers with its own question, the launcher brings the game to the front instead of
+  covering it, and the 10 s no longer count.
+- Sleep and Shut down ask for confirmation when a game is running or opening, warning about unsaved
+  progress. Otherwise they act at once.
 - Opening another game while one is running asks whether to close the first. **(proposal)**
 - The low battery warning shows in the launcher and when opening a game, not over it. **(proposal)**
 - The launcher ignores all other input while the game is in front.
@@ -101,12 +131,18 @@ after sleep, a keyboard is needed. That is solved in Windows, not in the app.
 **Opening a game:** the art grows until it fills the screen and stays until the game window appears.
 If nothing appears in 60 s, a message offers to open Steam's Big Picture, which works with the
 controller, to solve a sign-in, an update or a cloud conflict. **(proposal)**
+- **B while it opens** goes to the main screen, where the game shows "Opening…". The game still
+  takes the screen when its window appears. A on that game shows the opening screen again.
+- **Another game** cannot be opened meanwhile: a message offers to see the one that is opening.
+- **After 60 s** the message also shows if the user is on another screen, and the game no longer
+  shows as opening. If its window appears later, it still takes the screen.
+- **In Big Picture,** only Menu + View for 1 s returns to the launcher; no other button does.
 
 **Choose games:** a grid.
 - Shows the covers of everything found: Steam games and Start menu shortcuts. A turns a cover on or
   off, and only those that are on show on the main screen. LB and RB switch between All, Steam and
   PC programs. Changes are saved at once.
-- Opens on the first run on the TV and later from Settings, Games. **(proposal)**
+- Opens on the first use and later from Settings, Games. **(proposal)**
 - On the first run, Steam games start on and programs start off. A new Steam game starts on. Steam
   components that are not games and uninstallers are not listed. **(proposal)**
 
@@ -129,8 +165,9 @@ and the card lists all.
 **No controller:** only the corner icon changes, dimmed and crossed out. No screen or message gets
 in the way, and the keyboard keeps working.
 
-**Language:** English by default; Settings switches to Portuguese at once, without a restart. Game
-names are never translated.
+**Language:** the Windows display language by default: English, Portuguese or Spanish, in any
+regional variant. With any other language, English. Settings can fix one of the three, at once and
+without a restart. Game names are never translated.
 
 ## Main screen: Showcase
 
@@ -165,8 +202,7 @@ options and move to the next category at the end of a list; left and right chang
 at once. The first value is the default unless noted.
 
 - **Display**
-  - Open automatically on the TV: on, off
-  - Known displays: a list to switch each one between monitor and TV
+  - Known displays: a list with "Start automatically in full screen" for each one, off by default
   - Delay before opening: none, 5 s (default), 10 s
   - Best resolution and refresh rate: on, off
   - HDR: on, off
@@ -175,11 +211,11 @@ at once. The first value is the default unless noted.
   - Choose games: opens the grid
   - Sort by: last played, A to Z, most played
 - **Controller**
-  - Hold the Xbox button: back to the launcher, close game, do nothing
   - Button icons: automatic, Xbox, PlayStation
-  - Low battery warning: at 20%, at 10%, never
+  - Low battery warning: at 20%, at 10%, never. A controller that only reports a level warns at the
+    lowest one, unless set to never
 - **Appearance**
-  - Language: English, Português
+  - Language: same as Windows, English, Português, Español
   - Animations: full, reduced
   - Text size: normal, large
   - Sounds: off, on
@@ -207,9 +243,11 @@ What Windows lets the app read:
 | Drift and triggers | Yes | Yes |
 | Time left | Learned estimate | Learned estimate |
 
-- **Percentage:** if Windows only gives 4 levels, show the level and do not make up a number.
-- **Xbox button:** it can be read, but Windows also opens Game Bar and, when held, Task View. It
-  cannot be the only way back, hence Menu + View.
+- **Without a percentage:** if Windows only gives 4 levels, the corner shows four bars and the card
+  shows the bars and a word: High, Medium, Low or Almost empty. No number is made up, and time left
+  is hidden until it has been learned.
+- **Xbox button:** the tap is read through an undocumented call, and Windows also opens Game Bar
+  unless that is turned off. It cannot be the only way, hence Menu + View.
 
 ## Approaches for the interface
 
@@ -226,8 +264,9 @@ What Windows lets the app read:
 
 Two executables in the same workspace:
 
-- **Agent:** a light process started with Windows (the user's Run key). It watches the displays,
-  opens and closes the interface and follows the running game.
+- **Agent:** a light process started with Windows (the user's Run key). It watches the displays and
+  the controller, even with the interface closed, opens and closes the interface and follows the
+  running game.
 - **Interface:** fullscreen. It closes or stays idle while a game runs and returns on the same game.
 
 | Part | Responsibility | How |
@@ -255,10 +294,12 @@ themselves. The Steam registry only confirms, as it can lag.
 
 ## Tests on the real PC
 
-To be settled before the plan, in this order:
+To be settled before the plan. `docs/windows-checks.md` has the steps for these and for every other
+feature, with what to do if one fails:
 
 1. **TV off but plugged in over HDMI:** does Windows still see it? Also check standby, another input
-   and sign-in. If it looks connected, the opening rule has to change.
+   and sign-in. If it looks connected, the automatic start is unreliable and the
+   Xbox button is the way to open.
 2. **Returning to the launcher** after closing Steam games and others; Windows limits which program
    can come to the front.
 3. **The real controller** on each connection: battery, connection and Xbox button.
