@@ -1,7 +1,8 @@
 # TV Launcher
 
-A fullscreen game launcher for Windows, made for the couch. Turn on the PC connected to the TV and
-your games are there, ready for the gamepad. On your desk monitor, it stays out of the way.
+A fullscreen game launcher for Windows, made for the couch. Tap the Xbox button and your games are
+there, ready for the gamepad. It can also open by itself on the TV, and never does so on your desk
+monitor unless you ask.
 
 > **Status:** the design and an interactive prototype are ready. There is no app to install yet.
 > The images below come from the prototype.
@@ -10,13 +11,13 @@ your games are there, ready for the gamepad. On your desk monitor, it stays out 
 
 ## What it does
 
-- **Opens only on the TV.** It asks once whether each display is a monitor or a TV.
+- **Opens with the Xbox button.** You choose the displays where it also starts by itself.
 - **Puts one game in the center.** The others stay visible around it, whether you have two or forty.
 - **Works entirely with a gamepad,** Xbox or PlayStation.
 - **Shows controller stats:** battery, connection, estimated time left and stick drift.
 - **Gets the TV ready:** sound output, best refresh rate and HDR, then puts everything back.
 - **Comes back when you stop playing,** on the same game.
-- **Speaks English and Portuguese.**
+- **Speaks English, Portuguese and Spanish,** following your Windows language.
 
 ## Screens
 
@@ -44,14 +45,15 @@ Go back to the launcher in the middle of a game to resume it, close it or see th
 | X | Hide the game |
 | Menu | Settings |
 | View | Controller details |
-| Menu + View for 1 second | Back to the launcher during a game |
+| Xbox | Open the launcher, or go back to it during a game |
+| Menu + View for 1 second | The same, when the Xbox button is taken |
 
 ## Try the prototype
 
 Download
 [prototype.html](https://github.com/emanuel36/tv-launcher/blob/main/docs/mockups/prototype.html)
-and open it in a browser. It covers all the screens, takes a gamepad or the keyboard, and switches
-between English and Portuguese. The covers need an internet connection.
+and open it in a browser. It covers all the screens, takes a mouse, a gamepad or the keyboard, and
+comes in the three languages. The covers need an internet connection.
 
 ## What's in this repository
 
@@ -60,6 +62,7 @@ between English and Portuguese. The covers need an internet connection.
 | `docs/mockups` | Interactive prototype |
 | `docs/images` | Images used on this page |
 | `docs/superpowers/specs` | Full design |
+| `docs/windows-checks.md` | What to test on Windows before coding |
 | `docs/research.md` | Technical research and sources |
 | `docs/decisions.md` | What was decided and why |
 
