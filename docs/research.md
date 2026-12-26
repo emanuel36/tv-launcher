@@ -62,7 +62,18 @@ it.
   `library_hero.jpg`, sometimes in a hashed subfolder and as `library_capsule.jpg`. Some games have
   no separate logo.
 - **SteamGridDB:** API v2 needs a personal key
-  ([spec](https://www.steamgriddb.com/static/openapi.yml)). Current terms not verified.
+  ([spec](https://www.steamgriddb.com/static/openapi.yml)).
+  - **[Terms](https://www.steamgriddb.com/terms)** (effective 2019-07-31, read in December 2026):
+    personal, non-commercial use, and an account cannot be shared, so the key cannot ship with the
+    program. They also prohibit "automated use", although the site itself offers the API.
+  - **Names tested:** with an exact match after cleaning, 18 of 24 were identified and none wrongly.
+    Not found: short names (`RDR2`, `GTA5`, `bg3`, `witcher3`), `Launcher` and EA SPORTS FC 27,
+    which was missing from the search. The first result is not always the right game.
+  - **Images checked for 5 games:** all had a 600x900 cover, a background of 1920x620 or 3840x1240
+    and an official logo.
+- **Larger Steam art:** `IStoreBrowseService/GetItems`, without a key, listed
+  `library_capsule_2x` and `library_hero_2x` for every game queried. One cover was measured:
+  600x900.
 - **End of a game:** the Steam registry values can lag or go stale *[third party]*. Playnite
   ([source](https://github.com/JosefNemec/PlayniteExtensions)) watches the install folder's
   processes. Job objects only suit programs the launcher starts itself.

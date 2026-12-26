@@ -13,6 +13,7 @@ monitor unless you ask.
 
 - **Opens with the Xbox button.** You choose the displays where it also starts by itself.
 - **Puts one game in the center.** The others stay visible around it, whether you have two or forty.
+- **Finds games outside Steam too,** with their name and art filled in from SteamGridDB (free key).
 - **Works entirely with a gamepad,** Xbox or PlayStation.
 - **Shows controller stats:** battery, connection, estimated time left and stick drift.
 - **Gets the TV ready:** sound output, best refresh rate and HDR, then puts everything back.
@@ -24,7 +25,7 @@ monitor unless you ask.
 | Choose games | Controller |
 |---|---|
 | ![Grid of covers to pick from](docs/images/choose-games.jpg) | ![Card with battery and connection](docs/images/controller.jpg) |
-| Pick from Steam and the programs on your PC. | One button shows the details. |
+| Pick from Steam, search the PC or add a game by hand. | One button shows the details. |
 
 | Settings | Opening a game |
 |---|---|

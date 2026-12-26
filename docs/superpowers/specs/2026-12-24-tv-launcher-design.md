@@ -1,10 +1,11 @@
 # TV Launcher: design
 
 **Status:** approved by the user on 2026-12-24, together with the prototype. Nothing has been tested
-on Windows. How it opens, the languages and some behaviors changed on 2026-12-25; the changes are
-listed in `docs/decisions.md`.
+on Windows. How it opens, the languages and some behaviors changed on 2026-12-25, and games without
+a store on 2026-12-26; the changes are listed in `docs/decisions.md`.
 
-Items marked **(proposal)** were decided by the author and approved along with the design. The
+Items marked **(proposal)** were decided by the author and approved along with the design. Those
+marked **(to confirm)** came later and the user has not confirmed them. The
 interactive prototype with every screen is `docs/mockups/prototype.html`. If it and this text
 disagree, the prototype wins on looks and this text wins on behavior.
 
@@ -139,20 +140,32 @@ controller, to solve a sign-in, an update or a cloud conflict. **(proposal)**
 - **In Big Picture,** only Menu + View for 1 s returns to the launcher; no other button does.
 
 **Choose games:** a grid.
-- Shows the covers of everything found: Steam games and Start menu shortcuts. A turns a cover on or
+- Shows the covers of everything found: Steam games and programs on the PC. A turns a cover on or
   off, and only those that are on show on the main screen. LB and RB switch between All, Steam and
   PC programs. Changes are saved at once.
 - Opens on the first use and later from Settings, Games. **(proposal)**
 - On the first run, Steam games start on and programs start off. A new Steam game starts on. Steam
   components that are not games and uninstallers are not listed. **(proposal)**
 
-**Games without a store (proposal)**
-- They come from the Start menu. Anything missing there can be added as a shortcut (`.lnk` or
-  `.url`) in `%APPDATA%\tv-launcher\games`. A lone `.exe` does not work, as it needs its neighboring
-  files.
-- **Cover:** an image with the same name in the `art` folder; otherwise SteamGridDB, if the user
-  puts their key in the settings file; otherwise a card with the icon and the name.
-- An image named after the game id in the `art` folder also replaces a Steam cover.
+**Finding games without a store**
+- **Search:** Y in Choose games looks in the Start menu, the installed programs and the game folders
+  of each drive. B cancels. New finds come first, with a "New" tag and turned off. The same search
+  runs by itself on the first use, where nothing gets the tag. **(to confirm)**
+- **Game folders:** folders such as `Games` or `Jogos` at the top of a drive. **(to confirm)**
+- **Add game:** X in Choose games opens the drives, then folders, then the program. Uninstallers are
+  labeled and cannot be added. The recognized cover and name show before adding, and the game starts
+  on.
+
+**Name and images of games without a store**
+- Both are automatic; the user never types a name. The only online source is SteamGridDB, which
+  gives the name, cover, background and logo.
+- **Key:** each user creates a free one and it stays in the settings file on that PC. It is never in
+  the program or in this repository. How it is typed in is still to be designed.
+- **Finding the name:** try the shortcut's name, the program's product name, the folder and the
+  file name. Clean each one (joined words, symbols, accents, Roman numerals) and accept only a
+  result with exactly the same cleaned name, so a wrong game is not shown.
+- **No match, no key or no internet:** the name found on the PC, on a card with the icon.
+- An image in the `art` folder, named after the game id, replaces any cover, including Steam's.
 
 **Hours and last session:** read from Steam's local files for its games (confirm on the PC), and
 measured by the agent for the others.
@@ -272,8 +285,8 @@ Two executables in the same workspace:
 | Part | Responsibility | How |
 |---|---|---|
 | Displays | Recognize the TV | `QueryDisplayConfig`, by EDID or path |
-| Library | List installed games | Steam and Start menu, same interface |
-| Art | Cover, background, logo, color | Local cache, resized and blurred ahead |
+| Library | List installed games | Steam, PC search and added games, same interface |
+| Art | Cover, background, logo, color | Steam files, SteamGridDB, local cache |
 | Controller | Input and battery | SDL 3.4 and Windows.Gaming.Input |
 | Execution | Open and detect the end | Processes in the game's folder |
 | Settings | Read and save options | A file in `%APPDATA%` |
@@ -286,8 +299,10 @@ Two executables in the same workspace:
 **Games**
 - **Steam:** `libraryfolders.vdf` and `appmanifest_*.acf`; opens through `steam://rungameid/<id>`.
   Art comes from `appcache/librarycache`, whose layout varies.
-- **Without a store:** the agent starts the shortcut's target and watches that target's folder.
-- **SteamGridDB:** check the terms of use before integrating it.
+- **Without a store:** the agent starts the shortcut's target or the added program, in its own
+  folder, and watches that folder.
+- **SteamGridDB:** API v2 with the user's key. Each game is asked for once and its images are kept
+  on the PC, already resized and blurred. Terms are in `docs/research.md`.
 
 **End of a game:** watch the processes of the install folder, tolerating games that restart
 themselves. The Steam registry only confirms, as it can lag.

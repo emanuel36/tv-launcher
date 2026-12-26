@@ -1,6 +1,6 @@
 # Decisions
 
-History of the design conversation, on 2026-12-24 and 2026-12-25.
+History of the design conversation, from 2026-12-24 to 2026-12-26.
 
 ## Why this exists
 
@@ -75,3 +75,15 @@ Asked for by the user on 2026-12-25:
   and each one has "Start automatically in full screen", off at first.
 - **Not chosen:** Menu + View as the main way to open, and opening when the controller connects.
 - **Languages:** Spanish was added. The default became the system language instead of English.
+
+## Games without a store
+
+Decided with the user on 2026-12-25 and 2026-12-26:
+
+- **Two ways in:** an automatic search and adding by hand. Name and images are always automatic.
+- **Adding by hand:** browsing folders, chosen among three variants. It replaced a folder where the
+  user would put shortcuts.
+- **One online source:** SteamGridDB, to keep it simple. Searching the Steam store was dropped: it
+  found the right game for 19 of 26 names.
+- **Search button:** Y in Choose games. The user asked for "an option to search"; reading it as a
+  search of the PC, and not of the list, is still to be confirmed.

@@ -28,8 +28,8 @@ source was found. Facts without a link are sourced in `docs/research.md`.
 | Steam library | Likely | A2, D8 | Games that are not ready to play |
 | Covers and art as drawn at 4K | Unlikely | A3, E2 | The usual files are 300x450 and 1920x620 |
 | Hours and last session | Likely | A4 | Undocumented file, written late |
-| Programs from the Start menu | Uncertain | A5, D9 | Store apps have no shortcut file |
-| Logo and art without a store | Unlikely | A6 | Only an icon exists on the PC |
+| Search for games on the PC | Uncertain | A5, D9 | Too many tools; Store apps have no shortcut |
+| Name and art without a store | Likely | A6 | Short file names; needs a key |
 | Launch and detect the window | Uncertain | D1, D8 | Game launchers and Steam dialogs |
 | Close a game, force it | Uncertain | D5, D6 | Hidden dialogs; protected processes |
 | Games as administrator | Unlikely | D7 | Windows blocks control from a normal app |
@@ -57,8 +57,8 @@ These come from reading the design and the mockup. Ask the user about them; none
    "Press its center button to connect" is not seen by the person who needs it.
 3. **Display names.** Known displays shows the model names Windows gives. Two equal displays have
    the same name, and no screen lets the user rename one.
-4. **GTA VI as drawn.** It is listed as a game without a store but has a cover, a background and
-   logos. The design only fetches a cover for such games, and only with a SteamGridDB key.
+4. **SteamGridDB key.** Name, cover, background and logo of games without a store need a free
+   personal key. No screen asks for it yet, and typing it with a controller is slow.
 5. **Any button brings it back.** While the user controls a program with the controller, the first
    press would bring the minimized launcher back.
 6. **Triggers** are in the design's table of data but not on the card.
@@ -178,10 +178,10 @@ first, as it says whether they can run. Crate versions checked on 2026-12-25.
 - **User:** nothing. If files are missing, open that game's page in Steam and run it again.
 - **Pass:** every installed game has the three files; the cover is at least 883 pixels wide and the
   background at least 2160 high for a sharp result at 4K. Expect 300x450 and 1920x620.
-- **If it fails:** in order: use a local `_2x` file; download it from Steam's servers, which [some
-  apps do](https://github.com/Nonary/Vibepollo/pull/555) *[third party]*; accept the blur after
-  seeing E2; make the selected cover smaller; use SteamGridDB. Without a logo, show the name, as the
-  mockup does. Look in both `<appid>\` and `<appid>\*\`.
+- **If it fails:** in order: use a local `_2x` file; download it from Steam's servers, whose
+  addresses `IStoreBrowseService/GetItems` lists without a key (see `docs/research.md`); accept the
+  blur after seeing E2; make the selected cover smaller; use SteamGridDB. Without a logo, show the
+  name, as the mockup does. Look in both `<appid>\` and `<appid>\*\`.
 
 ### A4. Hours and last session of Steam games
 **Changes the UI · Likely**
@@ -208,10 +208,10 @@ first, as it says whether they can run. Crate versions checked on 2026-12-25.
   measurement until Steam catches up. With several accounts, use the most recent one in
   `config\loginusers.vdf`.
 
-### A5. Programs from the Start menu
+### A5. Search for games on the PC
 **Changes the UI · Uncertain**
 - **Proves:** games without a store can be found, without a list full of tools. Used by: Choose
-  games: PC programs.
+  games: PC programs, Searching for games, New games found, Add game.
 - **Run:** `CreateShortcut` only reads an existing file here; nothing is saved.
   ```powershell
   $sh = New-Object -ComObject WScript.Shell
@@ -220,7 +220,16 @@ first, as it says whether they can run. Crate versions checked on 2026-12-25.
     $s = $sh.CreateShortcut($_.FullName)
     '{0} | {1} | {2}' -f $_.BaseName, $s.TargetPath, $s.Arguments
   }
-  Get-StartApps | Sort-Object Name     # also shows Store apps
+  # Also shows Store apps
+  Get-StartApps | Sort-Object Name | ForEach-Object { '{0} | {1}' -f $_.Name, $_.AppID }
+  $un = 'Microsoft\Windows\CurrentVersion\Uninstall\*'
+  $roots = 'HKLM:\Software', 'HKLM:\Software\WOW6432Node', 'HKCU:\Software'
+  Get-ItemProperty ($roots | ForEach-Object { "$_\$un" }) -EA 0 |
+    Where-Object DisplayName | Sort-Object DisplayName |
+    ForEach-Object { '{0} | {1}' -f $_.DisplayName, $_.InstallLocation }
+  Get-PSDrive -PSProvider FileSystem | ForEach-Object {
+    Get-ChildItem "$($_.Root)Games", "$($_.Root)Jogos" -Directory -EA 0 | ForEach-Object FullName
+  }
   ```
 - **User:** mark which entries are games; name any game without a store that is missing.
 - **Pass:** every such game appears; after removing uninstallers, help files, web links, system
@@ -228,22 +237,22 @@ first, as it says whether they can run. Crate versions checked on 2026-12-25.
 - **If it fails:** Store apps appear only in
   [`Get-StartApps`](https://learn.microsoft.com/en-us/powershell/module/startlayout/get-startapps)
   and open through `shell:AppsFolder\<AppID>`: ask the user whether to support them. A missing game
-  uses the `games` folder from the design. A long list puts possible games first.
+  is added by hand with Add game. A long list puts possible games first.
 
-### A6. Icon, cover and logo of games without a store
-**Changes the UI · Unlikely as drawn**
-- **Proves:** what such a game looks like. Used by: Game without cover art, Choose games, Opening a
-  game.
+### A6. Name and images of games without a store
+**Changes the UI · Likely**
+- **Proves:** what such a game looks like. Used by: Game without cover art, Choose games, Add game,
+  Game added, Opening a game.
 - **Run:** for the games marked in A5, extract the largest icon with `SHGetImageList(SHIL_JUMBO)` or
-  `IShellItemImageFactory::GetImage`. If the user wants to use SteamGridDB, read its
-  [terms](https://www.steamgriddb.com/terms) in a browser (they need JavaScript and were **not
-  read**) and check covers, backgrounds and logos of those games.
-- **User:** look at the icon at the size of a cover; decide on SteamGridDB and create the key.
-- **Pass:** the icon has 256 pixels and the card looks good. For SteamGridDB: the terms allow local
-  copies and the user's own key.
-- **If it fails:** keep the card with a color and the name, as drawn. For a game such as GTA VI, the
-  user puts the images in the `art` folder; the design must then accept a background and a logo too,
-  not only a cover.
+  `IShellItemImageFactory::GetImage`. Read the product name of each `.exe` with
+  `(Get-Item <exe>).VersionInfo.ProductName`. Search SteamGridDB for the shortcut, product, folder
+  and file names, with the matching rule in the design. Never print or save the key in the results.
+- **User:** look at the icon at the size of a cover; create a SteamGridDB key and paste it on
+  this PC only.
+- **Pass:** the icon has 256 pixels and the card looks good. Every game marked in
+  A5 gets the right name, cover, background and logo, and none gets those of another game.
+- **If it fails:** keep the card with a color and the name, as drawn. For a game that
+  is not found, the user puts a cover in the `art` folder.
 
 ### A7. Starting with Windows
 **Blocking · Likely**
@@ -743,8 +752,8 @@ asks for administrator. **Run each game once** and fill in D1 to D5 in the same 
 - **User:** open and close each one.
 - **Pass:** the game is followed from start to end and its hours match the clock.
 - **If it fails:** a program that only wakes an open copy ends at once: do not show "Running" or
-  hours for it. For a game started by a launcher elsewhere, let the user put a shortcut to the game
-  itself in the `games` folder.
+  hours for it. For a game started by a launcher elsewhere, let the user pick the game itself with
+  Add game.
 
 ### D10. A second game
 **Changes the UI · Likely**
@@ -953,6 +962,8 @@ Last, because these checks interrupt the session. Save everything first.
 | A new display; Known displays | B7, C1 |
 | A game opened outside the launcher | B7, B8 |
 | Choose games; PC programs | A2, A3, A5, A6, E3, E4 |
+| Searching for games; New games found | A5 |
+| Add game; Add game: the file; Game added, with and without images | A5, A6, D9 |
 | Main screen; game selected; 2 or 3 games | A3, A4, E1, E2 |
 | Button hints; Large text and PlayStation icons | B1, E3 |
 | Game without cover art | A6, E2 |
