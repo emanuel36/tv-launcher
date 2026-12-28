@@ -1035,8 +1035,8 @@ the user agrees. For session B, write the controller and the connection; for D, 
 | C8 | | | |
 | C9 | partial | Screen turns off after 5 minutes, sleep never, no screen saver file | Proposed: `SetThreadExecutionState` on each controller input is required |
 | D1 | | | |
-| D2 | not tested | `SPI_GETFOREGROUNDLOCKTIMEOUT` returns 2147483647 ms, so waiting never frees the foreground | Main open risk. To test with the user before the plan |
-| D3 | | | |
+| D2 | partial | Fake windows, 10 of 10 in each case, 0.3 s. Game closed with another program in front: only a harmless key (`0xE8`) first works. Game still open: only minimizing it first works. Without another program, the launcher is already in front (5 of 5). A process created after the click needs neither | Use both methods from the resident agent. Never send the key while a game runs. Repeat with a real game in phase 3 |
+| D3 | partial | A fake game that closes and reopens itself is not taken as finished; its end is seen 1 s after the last process closes | Watch the processes inside the game folder. Repeat with real games in phases 3 and 4 |
 | D4 | | | |
 | D5 | | | |
 | D6 | | | |
@@ -1045,7 +1045,7 @@ the user agrees. For session B, write the controller and the connection; for D, 
 | D9 | | | |
 | D10 | | | |
 | D11 | | | |
-| E1 | | | |
+| E1 | partial | Slint 1.19 with wgpu 30, drawing at 3840x2160 on the 1080p monitor at 144 Hz, 15 s each with 2, 5 and 30 games: every frame within 16.6 ms, p99 of 7.2 ms at most, 1 frame drawn while still | Draw at full 4K. Output to the TV is checked in phase 5 |
 | E2 | | | |
 | E3 | | | |
 | E4 | | | |

@@ -190,9 +190,10 @@ fn another_program_in_front_is_never_minimized() {
 
 - [ ] **Step 6: Create `tv-agent prove-return --case <case> --runs <n> --log <file>`.** It starts
   the launcher window and never owns a window itself. It logs the time, the program in front,
-  whether the launcher was already there, the method that worked and the milliseconds taken. A run where the
-  fake game never reached the front is logged as `INVALID` and does not count. The last line is
-  `RESULT <ok>/<valid>`. Use a grace of 1 s here, so that 10 runs take about a minute. The cases:
+  whether the launcher was already there, the method that worked and the milliseconds taken. A run
+  where the fake game never reached the front is logged as `INVALID` and does not count. The last
+  line is `RESULT <ok>/<valid>`. Use a grace of 1 s here, so that 10 runs take about a minute. The
+  cases:
   - `game-end`: the game closes by itself.
   - `game-end-covered`: the same, with `--cover`.
   - `game-running`: acts 2 s after the game reaches the front, then closes the fake game.
@@ -368,7 +369,8 @@ screen = (50 + px * k, height / 2 + py * k)
 - [ ] **Step 1: Write the failing tests of `Navigation`:** `moves_one_game_in_380_ms` (position 0 at
   0 ms, 1 at 380 ms, not moving after that); `a_second_press_continues_from_where_it_is` (pressing
   at 100 ms does not make the position jump by more than 0.01 at 101 ms);
-  `two_games_stop_at_the_end` (with 2 games, pressing right twice ends at 1); `no_games_do_not_move`.
+  `two_games_stop_at_the_end` (with 2 games, pressing right twice ends at 1);
+  `no_games_do_not_move`.
 
 - [ ] **Step 2: Run them.** `cargo test -p tv-ui bench`. Expected: fails to compile, `Navigation`
   not found.
