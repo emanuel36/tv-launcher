@@ -124,13 +124,18 @@ after sleep, a keyboard is needed. That is solved in Windows, not in the app.
 **During a game**
 - A tap on the Xbox button, or Menu + View for 1 s, goes back to the launcher.
 - With a game running, the launcher shows Resume and Close game. **(proposal)**
-- Closing a game always asks first, warning about unsaved progress. The app asks the game to close;
-  after 10 s without a response, it offers to force it. **(proposal)**
+- Closing a game always asks first, warning about unsaved progress. The app asks the game to close.
+  If it is still there after 10 s, the message depends on the game:
+  - It does not answer Windows: Keep waiting or Force close.
+  - It answers, so it may be asking something in its own picture: Keep waiting, See the game or
+    Force close.
+- If Windows does not allow ending the game, the launcher says so and offers to see it.
 - If the game answers with its own question, the launcher brings the game to the front instead of
   covering it, and the 10 s no longer count.
 - Sleep and Shut down ask for confirmation when a game is running or opening, warning about unsaved
   progress. Otherwise they act at once.
-- Opening another game while one is running asks whether to close the first. **(proposal)**
+- Opening another game while one is running asks whether to close the first. If the first asks
+  something and is still open a minute later, the other one no longer opens. **(proposal)**
 - The low battery warning shows in the launcher and when opening a game, not over it. **(proposal)**
 - The launcher ignores all other input while the game is in front.
 
@@ -142,6 +147,8 @@ controller, to solve a sign-in, an update or a cloud conflict. **(proposal)**
 - **Another game** cannot be opened meanwhile: a message offers to see the one that is opening.
 - **After 60 s** the message also shows if the user is on another screen, and the game no longer
   shows as opening. If its window appears later, it still takes the screen.
+- **Windows of Steam** stay under the opening screen. One that is in front for 10 s may be asking
+  something, so the opening screen stops covering it.
 - **In Big Picture,** only Menu + View for 1 s returns to the launcher; no other button does.
 
 **Choose games:** a grid.

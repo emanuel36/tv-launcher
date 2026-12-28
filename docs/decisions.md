@@ -101,3 +101,15 @@ Proposed after running part of `docs/windows-checks.md`, and accepted by the use
 5. **Search:** game folders come before the Start menu, where the user's games do not appear.
 6. **Controller tests:** the user chose to go on without more of them. The Xbox button, the
    disconnection and the drift remain unconfirmed on the real controller.
+
+## During a game
+
+Proposed in the plan of phase 4, and accepted by the user on 2026-12-28:
+
+1. **A game that stays open but answers:** "is still open", with Keep waiting, See the game and Force
+   close, instead of only offering to force it. Many games ask "Quit?" in their own picture.
+2. **A game that Windows does not allow ending:** a message that offers to go back to it.
+3. **Window of Steam while a game opens:** covered for up to 10 s. Leaving it as it was, and always
+   covering it, were not chosen.
+4. **Game Bar:** Windows no longer opens it with the Xbox button. To undo it, remove
+   `UseNexusForGameBarEnabled` from `HKCU:\Software\Microsoft\GameBar`.
