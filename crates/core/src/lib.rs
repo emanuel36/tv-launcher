@@ -8,6 +8,7 @@ pub mod gesture;
 pub mod names;
 pub mod navigation;
 pub mod pad_input;
+pub mod pads;
 pub mod session;
 pub mod steam;
 pub mod texts;
