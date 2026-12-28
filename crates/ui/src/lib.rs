@@ -3,6 +3,7 @@
 use image::{Rgba, RgbaImage};
 
 pub mod renderer;
+pub mod screen;
 
 /// Covers for the proof and its measurement, each with its own color and a grid. Real art never
 /// goes into the repository.
