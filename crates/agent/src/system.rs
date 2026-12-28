@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HANDLE};
+use windows::Win32::Foundation::{
+    ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HANDLE, POINT,
+};
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
@@ -14,7 +16,7 @@ use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Shell::{
     SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SW_SHOWNORMAL};
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
 /// The folder where Steam is, if it is installed.
@@ -39,6 +41,13 @@ pub fn steam_folder() -> Option<PathBuf> {
     // Steam writes it with the slashes of other systems.
     let folder = PathBuf::from(text.trim_end_matches('\0').replace('/', r"\"));
     folder.is_dir().then_some(folder)
+}
+
+/// Where the pointer of the mouse is, or `None` while Windows shows a screen of its own.
+pub fn pointer() -> Option<(i32, i32)> {
+    let mut point = POINT::default();
+    unsafe { GetCursorPos(&mut point) }.ok()?;
+    Some((point.x, point.y))
 }
 
 /// Tells Windows that someone is here, as it does not count the controller. The screen then stays on

@@ -299,6 +299,7 @@ impl Launcher {
             if in_front && !self.was_in_front {
                 // The user may still hold a button of the game that closed.
                 self.pads.ignore_held();
+                self.ignore_mouse();
                 if matches!(self.session.status(), Status::Running(_)) {
                     self.is_back = true;
                     self.next_watch = self.now();
@@ -315,6 +316,7 @@ impl Launcher {
             }
             self.was_in_front = in_front;
             self.follow_tv(None);
+            self.follow_mouse(in_front);
             self.read_pads(in_front);
             self.give_front();
             self.update_cover();
@@ -617,6 +619,8 @@ impl Launcher {
         }
         if let Some(gesture) = news.gesture {
             self.answer(gesture);
+        } else if !self.pads.all_released() {
+            self.come_after_mouse();
         }
     }
 

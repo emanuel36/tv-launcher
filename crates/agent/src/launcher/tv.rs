@@ -5,16 +5,21 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 use tv_core::displays::Display;
+use tv_core::mouse_away::MouseAway;
 use tv_core::settings::Settings;
 use tv_core::tv_session::{Action, Happened, Input, TvSession};
 
 use super::{Event, Launcher, Options, SETTINGS};
 use crate::files;
-use crate::foreground::{Asked, corner_of, fill_screen, minimize};
+use crate::foreground::{Asked, corner_of, fill_screen, foreground, is_full_screen, minimize};
+use crate::system;
 use crate::tv::{self, News, Order};
 
 /// How long to wait for everything to be undone before the program ends.
 const UNDO: Duration = Duration::from_secs(5);
+
+/// How long the pointer does not count after the interface or the display changes.
+const POINTER: Duration = Duration::from_secs(2);
 
 /// Decides when to tell Windows that someone is using the controller.
 #[derive(Debug, Default)]
@@ -41,6 +46,9 @@ pub(super) struct Tv {
     file: PathBuf,
     settings: Settings,
     active: Vec<Display>,
+    mouse: MouseAway,
+    /// The mouse minimized the interface, so any button brings it back.
+    is_away: bool,
 }
 
 impl Tv {
@@ -66,6 +74,8 @@ impl Tv {
             file,
             settings,
             active: Vec::new(),
+            mouse: MouseAway::default(),
+            is_away: false,
         };
         tv.meet(active.into_iter().map(|screen| screen.display).collect());
         tv
@@ -95,6 +105,9 @@ impl Tv {
 
 impl Launcher {
     pub(super) fn hear_tv(&mut self, news: News) {
+        if !matches!(news, News::Note(_)) {
+            self.ignore_mouse();
+        }
         match news {
             News::Note(text) => self.log(format!("tv: {text}")),
             News::Ready => {
@@ -150,6 +163,42 @@ impl Launcher {
         }
     }
 
+    /// Windows may move the pointer by itself now.
+    pub(super) fn ignore_mouse(&mut self) {
+        self.tv.mouse.ignore_until(self.now() + POINTER);
+    }
+
+    /// Takes the interface out of the way of whoever uses the mouse on the TV.
+    pub(super) fn follow_mouse(&mut self, in_front: bool) {
+        if in_front {
+            self.tv.is_away = false;
+        }
+        let is_wanted = in_front
+            && self.tv.settings.mouse
+            && self.tv.session.display().is_some()
+            && self.current.is_none();
+        let Some(pointer) = system::pointer().filter(|_| is_wanted) else {
+            return;
+        };
+        if self.tv.mouse.update(self.now(), pointer)
+            && let Some(window) = self.ui_window()
+        {
+            self.log("the mouse moved, so the interface makes way");
+            minimize(window);
+            (self.tv.is_away, self.tries) = (true, 0);
+        }
+    }
+
+    /// A button is down. After the mouse, it brings the interface back, but not over a program that
+    /// may be using the controller.
+    pub(super) fn come_after_mouse(&mut self) {
+        if self.tv.is_away && !is_full_screen(foreground()) {
+            self.tv.is_away = false;
+            self.log("a button, so the interface is back");
+            self.come(Asked::ByUser);
+        }
+    }
+
     fn open_on_tv(&mut self) {
         let place = self.tv.chosen().map(|display| display.position);
         let is_there = self
@@ -172,6 +221,7 @@ impl Launcher {
     /// Closes the interface, which only opens again when called or with another session.
     pub(super) fn close_ui(&mut self) {
         self.has_exited = true;
+        self.tv.is_away = false;
         (self.ui, self.release, self.tries) = (None, None, 0);
         (self.is_watched, self.is_covering) = (false, false);
     }
