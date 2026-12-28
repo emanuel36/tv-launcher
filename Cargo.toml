@@ -10,5 +10,6 @@ publish = false
 [workspace.dependencies]
 tv-core = { path = "crates/core" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-slint = { version = "~1.19", features = ["unstable-wgpu-30"] }
+slint = { version = "~1.19", features = ["renderer-femtovg-wgpu", "unstable-wgpu-30"] }
+slint-build = "~1.19"
 windows = "0.101"

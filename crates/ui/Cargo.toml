@@ -8,3 +8,6 @@ publish.workspace = true
 tv-core.workspace = true
 image.workspace = true
 slint.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
