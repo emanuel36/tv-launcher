@@ -17,6 +17,8 @@ tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n>
 tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash|timeout|resume> --runs <n> --log <file>
 tv-agent prove-during-game --case <tap|other|full-screen|exit|close|asks|ignores|hangs|switch|\
 switch-no|steam-window> --runs <n> --log <file>
+tv-agent prove-during-game --case real --game <id> --log <file>
+tv-agent prove-during-game --case big-picture --log <file>
 tv-agent prove-round-trip --case real --game steam-<id> --log <file>";
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -63,6 +65,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             log: folder("--log").unwrap_or_else(|| data.join("agent.log")),
             data,
         });
+    }
+    if let (Some("prove-during-game"), Some(case), game, Some(log)) = (
+        args.first().map(String::as_str),
+        value("--case"),
+        value("--game"),
+        value("--log"),
+    ) {
+        match (case, game) {
+            ("real", Some(game)) => return prove_during_game::run_real(game, Path::new(log)),
+            ("big-picture", _) => return prove_during_game::run_big_picture(Path::new(log)),
+            _ => {}
+        }
     }
     if let (Some("prove-round-trip"), Some("real"), Some(game), Some(log)) = (
         args.first().map(String::as_str),

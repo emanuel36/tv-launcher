@@ -5,6 +5,7 @@
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -12,9 +13,12 @@ use tv_core::gesture::{GUIDE, MENU, VIEW};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
-use crate::foreground::{all_windows, foreground, main_window, process_of, size_on_screen};
-use crate::processes::pids_in_folder;
+use crate::foreground::{
+    all_windows, foreground, is_full_screen, main_window, process_of, size_on_screen,
+};
+use crate::processes::{pids_in_folder, program_name};
 use crate::prove_round_trip::{self as trip, Stage};
+use crate::system;
 
 /// What the fake game does when it gets one of these messages.
 pub const ANSWER_YES: u32 = WM_APP;
@@ -33,6 +37,12 @@ const DOWN: u16 = 0x0002;
 const RIGHT: u16 = 0x0008;
 
 const SECOND: Duration = Duration::from_secs(1);
+/// How long the buttons are held, for a tap and for Menu + View.
+const PRESS: Duration = Duration::from_millis(80);
+const HOLD: Duration = Duration::from_millis(1200);
+/// The limit for a real game leaves time to see the message that shows after 60 s.
+const REAL_OPENS: Duration = Duration::from_secs(75);
+const REAL_PLAY: Duration = Duration::from_secs(20);
 const GAME_OPENS: Duration = Duration::from_secs(10);
 /// The launcher waits 5 s to be sure that a game ended.
 const BACK: Duration = Duration::from_secs(7);
@@ -125,6 +135,187 @@ pub fn run(case: Case, runs: u32, log: &Path) -> Outcome<()> {
     outcome
 }
 
+/// Opens one of the games of this PC, calls the launcher over it, goes back to it and closes it, as
+/// a user does. The game never gets the controller nor a key, so it stays on its first screens.
+pub fn run_real(id: &str, log: &Path) -> Outcome<()> {
+    let (mut stage, pad) = Stage::open_real(id, log, true)?;
+    let outcome = RealGame {
+        stage: &mut stage,
+        pad,
+    }
+    .play();
+    if let Err(error) = &outcome {
+        stage.log(&format!("ERROR {error}"))?;
+    }
+    outcome
+}
+
+/// Opens Big Picture, where a tap belongs to Steam, and brings the launcher with Menu + View.
+pub fn run_big_picture(log: &Path) -> Outcome<()> {
+    let steam = system::steam_folder().ok_or("Steam is not installed")?;
+    let ask = |address: &str| {
+        let mut command = Command::new(steam.join("steam.exe"));
+        command.arg(address).spawn().map(drop)
+    };
+    let (root, games, mut command) = trip::fakes("--game --seconds 60")?;
+    let pad = root.join("pad.txt");
+    fs::write(&pad, "0000")?;
+    command.arg("--pad").arg(&pad);
+    let mut stage = Stage::start(trip::Case::Steam, &mut command, &root, &games[0], log)?;
+    stage.wait_for_ui()?;
+    sleep(4 * SECOND);
+    ask("steam://open/bigpicture")?;
+    let is_open = |_: &Stage| {
+        let front = foreground();
+        let name = program_name(process_of(front)).unwrap_or_default();
+        Ok(name.to_lowercase().starts_with("steam") && is_full_screen(front))
+    };
+    let mut play = || -> Outcome<bool> {
+        let opened = stage.wait_until(20 * SECOND, is_open)?;
+        stage.log(&format!("Big Picture is in front: {opened}"))?;
+        sleep(3 * SECOND);
+        hold(&pad, GUIDE, PRESS)?;
+        let came = stage.wait_until(2 * SECOND, is_ui_in_front)?;
+        stage.log(&format!("a tap does nothing: {}", !came))?;
+        hold(&pad, MENU | VIEW, HOLD)?;
+        let brought = stage.wait_until(2 * SECOND, is_ui_in_front)?;
+        stage.log(&format!("Menu + View brings the launcher: {brought}"))?;
+        sleep(2 * SECOND);
+        Ok(opened && !came && brought && is_ui_in_front(&stage)?)
+    };
+    let outcome = play();
+    // Leaves Steam as it was, whatever happened.
+    ask("steam://close/bigpicture")?;
+    sleep(3 * SECOND);
+    stage.log(&match &outcome {
+        Ok(true) => "RESULT OK".to_owned(),
+        Ok(false) => "RESULT FAILED".to_owned(),
+        Err(error) => format!("ERROR {error}"),
+    })?;
+    outcome.map(drop)
+}
+
+struct RealGame<'a> {
+    stage: &'a mut Stage,
+    pad: PathBuf,
+}
+
+impl RealGame<'_> {
+    fn play(&mut self) -> Outcome<()> {
+        self.stage.wait_for_ui()?;
+        // Time to list the game and to prepare its art.
+        sleep(8 * SECOND);
+        let mut failed = Vec::new();
+        self.press(&[A])?;
+        let start = Instant::now();
+        let opened = self.stage.follow(REAL_OPENS, |stage| {
+            let is_front = stage.game_pids()?.contains(&process_of(foreground()));
+            Ok(is_front && stage.agent_log().contains("the game appeared"))
+        })?;
+        self.step("the game opens", opened, start, &mut failed)?;
+        if opened {
+            self.stage.follow(REAL_PLAY, |_| Ok(false))?;
+            let start = Instant::now();
+            self.press(&[GUIDE])?;
+            let came = self.stage.wait_until(3 * SECOND, is_ui_in_front)?;
+            self.step("the launcher comes", came, start, &mut failed)?;
+            sleep(2 * SECOND);
+            let start = Instant::now();
+            // The first option is to resume.
+            self.press(&[A])?;
+            let back = self.stage.follow(5 * SECOND, |stage| {
+                Ok(stage.game_pids()?.contains(&process_of(foreground())))
+            })?;
+            self.step("the game is back", back, start, &mut failed)?;
+            self.stage.follow(REAL_PLAY / 2, |_| Ok(false))?;
+            self.close(&mut failed)?;
+        }
+        self.end_left()?;
+        let before = self.stage.agent_log().contains(" ended after ");
+        let saved = |stage: &Stage| Ok(stage.agent_log().contains(" ended after "));
+        let start = Instant::now();
+        let saved = before || self.stage.wait_until(BACK, saved)?;
+        self.step("the time is saved", saved, start, &mut failed)?;
+        let start = Instant::now();
+        let came = self.stage.wait_until(BACK, is_ui_in_front)?;
+        self.step("the launcher is in front", came, start, &mut failed)?;
+        self.stage.log(&match failed.is_empty() {
+            true => "RESULT OK".to_owned(),
+            false => format!("RESULT FAILED {failed:?}"),
+        })
+    }
+
+    /// Closes the game from the menu, and forces it from there if it does not close.
+    fn close(&mut self, failed: &mut Vec<&'static str>) -> Outcome<()> {
+        let start = Instant::now();
+        self.press(&[GUIDE])?;
+        let came = self.stage.wait_until(3 * SECOND, is_ui_in_front)?;
+        self.step("the launcher comes again", came, start, failed)?;
+        sleep(SECOND);
+        let start = Instant::now();
+        self.press(&[DOWN, A, DOWN, A])?;
+        self.stage.follow(STUCK, |stage| {
+            let log = stage.agent_log();
+            let is_told = log.contains("asks something") || log.contains("did not close");
+            Ok(is_told || stage.game_pids()?.is_empty())
+        })?;
+        let log = self.stage.agent_log();
+        if log.contains("did not close") {
+            self.stage
+                .log("it did not close, so the launcher forces it")?;
+            sleep(SECOND);
+            if !log.contains("frozen: true") {
+                self.press(&[DOWN])?;
+            }
+            self.press(&[DOWN, A])?;
+        }
+        let ended = self
+            .stage
+            .follow(STUCK, |stage| Ok(stage.game_pids()?.is_empty()))?;
+        self.step("the game ends", ended, start, failed)
+    }
+
+    /// Ends what is still open. It was never played, so there is no progress to lose.
+    fn end_left(&mut self) -> Outcome<()> {
+        for pid in self.stage.game_pids()? {
+            let ended = trip::end(pid).is_ok();
+            self.stage
+                .log(&format!("a process was left, ended: {ended}"))?;
+        }
+        Ok(())
+    }
+
+    fn step(
+        &mut self,
+        name: &'static str,
+        is_ok: bool,
+        start: Instant,
+        failed: &mut Vec<&'static str>,
+    ) -> Outcome<()> {
+        if !is_ok {
+            failed.push(name);
+        }
+        let time = start.elapsed().as_secs_f32();
+        self.stage
+            .log(&format!("STEP {name}: {is_ok} after {time:.1} s"))
+    }
+
+    fn press(&self, buttons: &[u16]) -> Outcome<()> {
+        buttons
+            .iter()
+            .try_for_each(|button| hold(&self.pad, *button, PRESS))
+    }
+}
+
+/// Holds these buttons of the controller of the proof for a while.
+fn hold(pad: &Path, buttons: u16, time: Duration) -> Outcome<()> {
+    fs::write(pad, format!("{buttons:04x}"))?;
+    sleep(time);
+    fs::write(pad, "0000")?;
+    sleep(PRESS);
+    Ok(())
+}
+
 struct Proof {
     case: Case,
     stage: Stage,
@@ -197,7 +388,7 @@ impl Proof {
                 self.press(GUIDE)?;
                 let came = self.stage.wait_until(2 * SECOND, is_ui_in_front)?;
                 steps.push(("a tap does nothing", !came));
-                self.hold(MENU | VIEW, Duration::from_millis(1200))?;
+                hold(&self.pad, MENU | VIEW, HOLD)?;
                 let came = self.stage.wait_until(SECOND, is_ui_in_front)?;
                 steps.push(("Menu + View brings the launcher", came));
             }
@@ -447,15 +638,7 @@ impl Proof {
     }
 
     fn press(&self, buttons: u16) -> Outcome<()> {
-        self.hold(buttons, Duration::from_millis(80))
-    }
-
-    fn hold(&self, buttons: u16, time: Duration) -> Outcome<()> {
-        fs::write(&self.pad, format!("{buttons:04x}"))?;
-        sleep(time);
-        fs::write(&self.pad, "0000")?;
-        sleep(Duration::from_millis(80));
-        Ok(())
+        hold(&self.pad, buttons, PRESS)
     }
 
     /// Sends a message to the fake game, which acts on it.

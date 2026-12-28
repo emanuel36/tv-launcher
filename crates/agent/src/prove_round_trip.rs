@@ -22,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, SW_MINIMIZE, ShowWindowAsync, WM_CLOSE,
 };
 
+use crate::folder_games;
 use crate::foreground::{foreground, main_window, process_of, size_on_screen};
 use crate::processes::{pids_in_folder, program_name, real_path};
 use crate::prove_return::FILE_NAME;
@@ -99,7 +100,7 @@ pub fn run(case: Case, runs: u32, log: &Path) -> Outcome<()> {
 /// Opens a real game of Steam, given as `steam-<id>`, leaves it alone for a while and closes it.
 /// Without progress to lose, it is ended if it does not close when asked.
 pub fn run_real(id: &str, log: &Path) -> Outcome<()> {
-    let mut stage = Stage::open_real(id, log)?;
+    let (mut stage, _) = Stage::open_real(id, log, false)?;
     let outcome = stage.play_real();
     if let Err(error) = &outcome {
         stage.log(&format!("ERROR {error}"))?;
@@ -159,24 +160,27 @@ impl Stage {
         Self::start(case, &mut command, &root, &game, log)
     }
 
-    /// The same with a game of the Steam of this PC.
-    fn open_real(id: &str, log: &Path) -> Outcome<Self> {
-        let steam = system::steam_folder().ok_or("Steam is not installed")?;
-        let games = steam::installed(&steam);
+    /// The same with a game of this PC. Returns also the file of the controller, which the agent
+    /// only reads if `with_pad`.
+    pub fn open_real(id: &str, log: &Path, with_pad: bool) -> Outcome<(Self, PathBuf)> {
+        let mut games = system::steam_folder().map_or(Vec::new(), |it| steam::installed(&it));
+        let others = folder_games::installed(&folder_games::roots());
+        games.extend(others.into_iter().map(|found| found.game));
         let game = games.iter().find(|game| game.id == id);
-        let game = game.ok_or("Steam does not have this game installed")?;
+        let game = game.ok_or("this game is not installed")?;
         if !pids_in_folder(&real_path(&game.folder))?.is_empty() {
             return Err("the game is already open".into());
         }
         let (_, root) = new_folder()?;
         let mut command = agent(&root);
-        Self::start(
-            Case::Steam,
-            command.args(["--only", id]),
-            &root,
-            &game.folder,
-            log,
-        )
+        command.args(["--only", id]);
+        let pad = root.join("pad.txt");
+        if with_pad {
+            fs::write(&pad, "0000")?;
+            command.arg("--pad").arg(&pad);
+        }
+        let stage = Self::start(Case::Steam, &mut command, &root, &game.folder, log)?;
+        Ok((stage, pad))
     }
 
     pub fn start(
@@ -336,7 +340,11 @@ impl Stage {
 
     /// Waits as `wait_until`, and writes what changes in the windows of the game and in front.
     /// Only names of programs and sizes, as titles may have personal data.
-    fn follow(&mut self, limit: Duration, done: impl Fn(&Self) -> Outcome<bool>) -> Outcome<bool> {
+    pub fn follow(
+        &mut self,
+        limit: Duration,
+        done: impl Fn(&Self) -> Outcome<bool>,
+    ) -> Outcome<bool> {
         let start = Instant::now();
         let mut last = String::new();
         while start.elapsed() < limit {
