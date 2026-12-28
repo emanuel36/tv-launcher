@@ -25,8 +25,9 @@ plan of phase 4, then its code.
   repeats the return proof, after `cargo build -p tv-agent --bins --examples`. It takes the screen
   and clicks its own window.
 - `tv-agent` runs the launcher. `tv-agent list` shows the games it finds.
-- `tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash> --runs <n> --log <file>`, in
-  release and built the same way, repeats the whole trip. It takes the screen and presses keys.
+- `tv-agent prove-round-trip --case <case> --runs <n> --log <file>`, in release and built the same
+  way, repeats the whole trip with fake games. The cases are `steam`, `folder`, `slow`, `minimized`,
+  `crash`, `timeout` and `resume`. It takes the screen and presses keys.
 - `tv-ui --bench <seconds> --games <n> --size 3840x2160 --log <file>`, in release, repeats the 4K
   measurement.
 - The user does not want tests that need them to click or to use the controller.
