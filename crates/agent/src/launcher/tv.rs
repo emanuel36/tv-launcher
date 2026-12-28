@@ -49,6 +49,8 @@ pub(super) struct Tv {
     mouse: MouseAway,
     /// The mouse minimized the interface, so any button brings it back.
     pub is_away: bool,
+    /// The interface was in front when its display left.
+    was_in_front: bool,
 }
 
 impl Tv {
@@ -76,6 +78,7 @@ impl Tv {
             active: Vec::new(),
             mouse: MouseAway::default(),
             is_away: false,
+            was_in_front: false,
         };
         tv.meet(active.into_iter().map(|screen| screen.display).collect());
         tv
@@ -151,10 +154,17 @@ impl Launcher {
                     let _ = self.tv.orders.send(Order::Undo(channel().0));
                 }
                 Action::Open => self.open_on_tv(),
-                Action::ShowAgain => self.come(Asked::ByItself),
+                Action::ShowAgain => {
+                    if self.tv.was_in_front {
+                        self.come(Asked::ByItself);
+                    }
+                }
                 Action::Hide => {
+                    let window = self.ui_window();
+                    // It may still be on its way to the front.
+                    self.tv.was_in_front = self.tries > 0 || window == Some(foreground());
                     self.tries = 0;
-                    if let Some(window) = self.ui_window() {
+                    if let Some(window) = window {
                         minimize(window);
                     }
                 }

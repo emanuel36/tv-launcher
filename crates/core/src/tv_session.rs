@@ -42,6 +42,7 @@ pub enum Action {
     Open,
     /// Takes the launcher out of the way for now.
     Hide,
+    /// Shows it again, if it was in front before.
     ShowAgain,
     /// Closes the launcher until the user, or another session, opens it.
     Close,
@@ -67,6 +68,8 @@ pub struct TvSession {
     waiting: Option<(String, Duration)>,
     /// The user closed the launcher, so it stays closed while the display is there.
     has_exited: bool,
+    /// Since when the display is gone after that, as it may only be blinking.
+    gone: Option<Duration>,
     current: Option<Current>,
 }
 
@@ -76,6 +79,7 @@ impl TvSession {
             delay,
             waiting: None,
             has_exited: false,
+            gone: None,
             current: None,
         }
     }
@@ -89,7 +93,8 @@ impl TvSession {
     pub fn is_waiting(&self) -> bool {
         match &self.current {
             Some(current) => current.opens.is_some() || current.gone.is_some(),
-            None => self.waiting.is_some() && !self.has_exited,
+            None if self.has_exited => self.gone.is_some(),
+            None => self.waiting.is_some(),
         }
     }
 
@@ -118,9 +123,14 @@ impl TvSession {
 
     fn start(&mut self, now: Duration, input: Input) -> Option<Action> {
         let Some(id) = input.active else {
-            (self.waiting, self.has_exited) = (None, false);
+            self.waiting = None;
+            if self.has_exited {
+                let gone = *self.gone.get_or_insert(now);
+                self.has_exited = now.saturating_sub(gone) < GONE;
+            }
             return None;
         };
+        self.gone = None;
         self.waiting.take_if(|(waiting, _)| *waiting != id);
         let since = self.waiting.get_or_insert_with(|| (id.clone(), now)).1;
         let is_called = input.event == Some(Happened::Called);
@@ -146,6 +156,10 @@ impl Current {
     /// Returns what to do, and whether the session is over.
     fn update(&mut self, now: Duration, input: Input) -> (Vec<Action>, bool) {
         if input.active.as_ref() != Some(&self.id) {
+            if self.gone.is_some() && input.event == Some(Happened::Called) {
+                // The user goes on without this display, so the launcher stays.
+                return (vec![Action::Undo], true);
+            }
             let Some(gone) = self.gone else {
                 self.gone = Some(now);
                 return (vec![Action::Hide], false);
@@ -156,19 +170,21 @@ impl Current {
             };
         }
         let mut actions = Vec::new();
-        if self.gone.take().is_some() && !input.is_game_open {
-            actions.push(Action::ShowAgain);
-        }
+        let is_back = self.gone.take().is_some() && !input.is_game_open;
         let is_first = self.only_sound && !input.is_game_open;
         if is_first {
             // The launcher was never on this display.
             (self.only_sound, self.opens) = (false, Some(now));
         }
-        if is_first || input.event == Some(Happened::GameEnded) {
+        // A display that comes back may have another mode.
+        if is_first || is_back || input.event == Some(Happened::GameEnded) {
             actions.push(Action::Apply {
                 id: self.id.clone(),
                 only_sound: false,
             });
+        }
+        if is_back {
+            actions.push(Action::ShowAgain);
         }
         let is_ready = |since: &mut Duration| {
             input.event == Some(Happened::Ready) || now.saturating_sub(*since) >= SLOWEST
@@ -313,7 +329,7 @@ mod tests {
         play.at(10.0, false, None);
         play.is_game_open = false;
         play.at(11.0, false, Some(Happened::GameEnded));
-        let back = [Action::ShowAgain, apply(false)];
+        let back = [apply(false), Action::ShowAgain];
         assert_eq!(play.at(12.0, true, None), back);
         assert_eq!(play.at(13.0, true, Some(Happened::Ready)), [Action::Open]);
     }
@@ -358,7 +374,9 @@ mod tests {
         for start in [20.0, 40.0, 60.0] {
             assert_eq!(play.at(start, false, None), [Action::Hide]);
             assert_eq!(play.at(start + 9.9, false, None), []);
-            assert_eq!(play.at(start + 9.95, true, None), [Action::ShowAgain]);
+            // The display may be back with another mode.
+            let back = [apply(false), Action::ShowAgain];
+            assert_eq!(play.at(start + 9.95, true, None), back);
             assert_eq!(play.at(start + 19.0, true, None), []);
         }
     }
@@ -377,8 +395,41 @@ mod tests {
         assert_eq!(play.at(20.0, true, Some(Happened::Exit)), [Action::Undo]);
         assert_eq!(play.at(3600.0, true, None), []);
         play.at(3601.0, false, None);
-        play.at(3602.0, true, None);
-        assert_eq!(play.at(3607.0, true, None), [apply(false)]);
+        play.at(3611.0, false, None);
+        play.at(3612.0, true, None);
+        assert_eq!(play.at(3617.0, true, None), [apply(false)]);
+    }
+
+    #[test]
+    fn a_blink_after_exit_does_not_open_it_again() {
+        let mut play = Play::started();
+        play.at(20.0, true, Some(Happened::Exit));
+        for start in [21.0, 40.0] {
+            assert_eq!(play.at(start, false, None), []);
+            assert_eq!(play.at(start + 5.0, false, None), []);
+            assert_eq!(play.at(start + 6.0, true, None), []);
+            assert_eq!(play.at(start + 18.0, true, None), []);
+        }
+    }
+
+    #[test]
+    fn a_call_after_the_display_left_keeps_the_launcher_open() {
+        let mut play = Play::started();
+        play.at(20.0, false, None);
+        assert_eq!(play.at(25.0, false, Some(Happened::Called)), [Action::Undo]);
+        assert_eq!(play.at(31.0, false, None), []);
+        assert_eq!(play.session.display(), None);
+    }
+
+    #[test]
+    fn the_end_of_a_game_during_a_blink_repeats_the_changes() {
+        let mut play = Play::started();
+        play.is_game_open = true;
+        play.at(20.0, false, None);
+        play.is_game_open = false;
+        play.at(21.0, false, Some(Happened::GameEnded));
+        let back = [apply(false), Action::ShowAgain];
+        assert_eq!(play.at(22.0, true, None), back);
     }
 
     #[test]

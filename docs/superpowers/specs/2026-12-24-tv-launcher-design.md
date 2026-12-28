@@ -96,7 +96,9 @@ programs, are not listed.
   free memory. Nothing is undone in those cases.
 - **Ends** with Exit or when the TV is no longer active. The launcher closes; a running game is left
   alone. When the TV goes away, the launcher minimizes at once and the session ends after 10 s, as
-  the TV may only have blinked.
+  the TV may only have blinked. If it is back before that, the best mode is applied again and the
+  launcher returns only if it was in front. After Exit, a blink opens nothing either. A tap while the
+  TV is gone ends its session and shows the launcher on the display that is left.
 - **Changes by hand** win: if the user moved the sound away from the TV, or turned HDR off, it stays
   that way.
 - **A game that was already open** when the TV connects is left alone: only the sound moves, and the

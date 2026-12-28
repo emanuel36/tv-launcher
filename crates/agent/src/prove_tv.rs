@@ -22,14 +22,15 @@ use windows::Win32::System::Power::{
     PowerWriteACValueIndex,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
+    INPUT, INPUT_0, INPUT_MOUSE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DEVICE_NOTIFY_CALLBACK, PostMessageW, SetCursorPos};
 use windows::core::GUID;
 
 use crate::displays::{self, Screen};
 use crate::files;
-use crate::foreground::{foreground, main_window, size_on_screen};
+use crate::foreground::{foreground, main_window, minimize, size_on_screen};
 use crate::launcher::SETTINGS;
 use crate::processes::pids_in_folder;
 use crate::prove_during_game::{ANSWER_YES, hold, is_ui_in_front};
@@ -69,6 +70,8 @@ pub enum Case {
     Exit,
     /// The display is gone for 5 s.
     Blink,
+    /// The same, with the interface minimized before.
+    Behind,
     Leave,
     /// The display leaves and comes back during a game.
     Game,
@@ -90,6 +93,7 @@ impl Case {
             "connect" => Self::Connect,
             "exit" => Self::Exit,
             "blink" => Self::Blink,
+            "behind" => Self::Behind,
             "leave" => Self::Leave,
             "game" => Self::Game,
             "game-mode" => Self::GameMode,
@@ -264,9 +268,14 @@ impl Proof<'_> {
                 self.press(&[B, A])?;
                 steps.push(("it closes", self.is_closed(3 * SECOND)?));
                 steps.push(("undone in 5 s", self.is_state(self.before.clone(), UNDONE)?));
-                let opened = |stage: &Stage| Ok(stage.ui()?.is_some());
-                let opened = self.stage.wait_until(10 * SECOND, opened)?;
+                let opens = |stage: &Stage| Ok(stage.ui()?.is_some());
+                let opened = self.stage.wait_until(10 * SECOND, opens)?;
                 steps.push(("it stays closed", !opened));
+                self.connect(false)?;
+                sleep(4 * SECOND);
+                self.connect(true)?;
+                let opened = self.stage.wait_until(10 * SECOND, opens)?;
+                steps.push(("a blink does not open it", !opened));
                 self.press(&[GUIDE])?;
                 let came = self.stage.wait_until(5 * SECOND, is_ui_in_front)?;
                 steps.push(("a tap opens it", came));
@@ -284,6 +293,17 @@ impl Proof<'_> {
                 steps.push(("it comes back", came));
                 steps.push(("the same one", ui.is_some() && self.stage.ui()? == ui));
                 steps.push(("nothing changed", State::now()? == self.tv));
+            }
+            Case::Behind => {
+                self.start(&mut steps)?;
+                let ui = self.stage.ui()?.ok_or("no interface")?;
+                minimize(main_window(&[ui]).ok_or("no window")?);
+                sleep(SECOND);
+                self.connect(false)?;
+                sleep(4 * SECOND);
+                self.connect(true)?;
+                let came = self.stage.wait_until(5 * SECOND, is_ui_in_front)?;
+                steps.push(("it stays behind", !came));
             }
             Case::Leave => {
                 self.start(&mut steps)?;
@@ -579,18 +599,30 @@ fn watch_screen() -> Outcome<()> {
 }
 
 /// Counts as someone using the PC, which also turns the screen on.
-fn touch() {
-    let event = |dx| INPUT {
+pub(crate) fn touch() {
+    send([mouse(1, MOUSEEVENTF_MOVE), mouse(-1, MOUSEEVENTF_MOVE)]);
+}
+
+/// Clicks where the pointer is.
+pub(crate) fn click() {
+    send([mouse(0, MOUSEEVENTF_LEFTDOWN), mouse(0, MOUSEEVENTF_LEFTUP)]);
+}
+
+fn mouse(dx: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
+    INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
                 dx,
-                dwFlags: MOUSEEVENTF_MOVE,
+                dwFlags: flags,
                 ..Default::default()
             },
         },
-    };
-    unsafe { SendInput(&[event(1), event(-1)], size_of::<INPUT>() as i32) };
+    }
+}
+
+fn send(events: [INPUT; 2]) {
+    unsafe { SendInput(&events, size_of::<INPUT>() as i32) };
 }
 
 /// Another time to turn the screen off, until it goes out of scope.
