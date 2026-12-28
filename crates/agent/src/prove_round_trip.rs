@@ -36,6 +36,8 @@ const FOLDER_GAME: &str = "Fake Folder Game";
 pub const COVER: &str = "cover";
 /// While this file is next to the fake Steam, it asks something instead of opening the game, once.
 pub const QUESTION: &str = "question.txt";
+/// What it says if the window does not get the front.
+pub const BEHIND: &str = "--behind";
 
 const NO_WINDOW: u32 = 0x0800_0000;
 const POLL: Duration = Duration::from_millis(20);
@@ -69,6 +71,8 @@ pub enum Case {
     Crash,
     /// Steam asks something instead of opening the game, and the user tries again from the message.
     Timeout,
+    /// The same, with the window of Steam behind the launcher.
+    Behind,
     /// The game is minimized, and the user goes back to it.
     Resume,
 }
@@ -82,6 +86,7 @@ impl Case {
             "minimized" => Some(Self::Minimized),
             "crash" => Some(Self::Crash),
             "timeout" => Some(Self::Timeout),
+            "behind" => Some(Self::Behind),
             "resume" => Some(Self::Resume),
             _ => None,
         }
@@ -255,8 +260,14 @@ impl Stage {
             // Time to list the games and to draw.
             sleep(Duration::from_secs(1));
             let before = self.played();
-            if self.case == Case::Timeout {
-                fs::write(self.programs.with_file_name("steam").join(QUESTION), "")?;
+            let is_asked = matches!(self.case, Case::Timeout | Case::Behind);
+            if is_asked {
+                let how = if self.case == Case::Behind {
+                    BEHIND
+                } else {
+                    ""
+                };
+                fs::write(self.programs.with_file_name("steam").join(QUESTION), how)?;
             }
             self.press(VK_RETURN, ui)?;
             let pressed = Instant::now();
@@ -264,7 +275,7 @@ impl Stage {
                 sleep(Duration::from_millis(300));
                 self.press(VK_ESCAPE, ui)?;
             }
-            if self.case == Case::Timeout {
+            if is_asked {
                 self.try_again(ui)?;
             }
             let mut reached = self.wait_until(GAME_IN_FRONT, |stage| stage.is_game_in_front())?;
@@ -275,7 +286,7 @@ impl Stage {
                     Case::Minimized => minimize(main_window(&[ui]).ok_or("no interface")?),
                     Case::Crash => end(ui)?,
                     Case::Resume => reached = self.resume(ui)?,
-                    Case::Steam | Case::Folder | Case::Slow | Case::Timeout => {}
+                    Case::Steam | Case::Folder | Case::Slow | Case::Timeout | Case::Behind => {}
                 }
             }
             if !self.wait_until(GAME_CLOSES, |stage| Ok(stage.game_pids()?.is_empty()))? {
@@ -309,11 +320,17 @@ impl Stage {
     /// Waits for the message over the window of Steam, and chooses to try again.
     fn try_again(&mut self, ui: u32) -> Outcome<()> {
         let is_front = |ui| process_of(foreground()) == ui;
-        if !self.wait_until(GAME_IN_FRONT, |_| Ok(!is_front(ui)))? {
-            return Err("the window of Steam did not take the front".into());
+        let count = |stage: &Self| stage.agent_log().matches("the game did not appear").count();
+        let before = count(self);
+        // Windows does not always give it the front, and the message has to come in any case.
+        let is_steam_first = self.wait_until(GAME_IN_FRONT, |_| Ok(!is_front(ui)))?;
+        self.log(&format!(
+            "the window of Steam is in front: {is_steam_first}"
+        ))?;
+        if is_steam_first && self.case == Case::Behind {
+            return Err("the window of Steam did not stay behind".into());
         }
-        self.log("the window of Steam is in front")?;
-        if !self.wait_until(MESSAGE, |_| Ok(is_front(ui)))? {
+        if !self.wait_until(MESSAGE, |stage| Ok(count(stage) > before && is_front(ui)))? {
             return Err("the message did not come to the front".into());
         }
         self.log("the message is in front")?;

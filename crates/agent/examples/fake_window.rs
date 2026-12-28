@@ -7,7 +7,8 @@
 //! without them it reads `args.txt`, next to it.
 //!
 //! - `steam://rungameid/<id>`: acts as Steam, which takes a second to open the game, or to ask
-//!   something in a window of its own if there is a `question.txt` next to it. With a `window.txt`,
+//!   something in a window of its own if there is a `question.txt` next to it, which may say that
+//!   Windows does not give the front to it (`--behind`). With a `window.txt`,
 //!   it shows a window for 3 s first.
 //! - `--game --small <n> --seconds <n>`: a small window first, then the game in another process.
 //! - `--game --mode <width>x<height>@<hz>`: changes the mode of the display while it is open.
@@ -31,7 +32,7 @@ use tv_agent::prove_during_game::{
     QUESTION_WIDTH, STEAM_WINDOW,
 };
 use tv_agent::prove_return::FILE_NAME;
-use tv_agent::prove_round_trip::{COVER, QUESTION, STEAM_GAME};
+use tv_agent::prove_round_trip::{BEHIND, COVER, QUESTION, STEAM_GAME};
 use tv_core::displays::Mode;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -94,9 +95,13 @@ fn main() -> windows::core::Result<()> {
         sleep(Duration::from_secs(1));
         let args_of_steam = if own_folder().join(STEAM_WINDOW).exists() {
             ["steam", "--question", "--seconds", "3", "--then-game"].as_slice()
-        } else if std::fs::remove_file(own_folder().join(QUESTION)).is_ok() {
+        } else if let Ok(how) = std::fs::read_to_string(own_folder().join(QUESTION)) {
+            let _ = std::fs::remove_file(own_folder().join(QUESTION));
             // Longer than the launcher waits before its message.
-            &["steam", "--question", "--seconds", "75"]
+            match how == BEHIND {
+                true => ["steam", "--question", "--seconds", "75", BEHIND].as_slice(),
+                false => &["steam", "--question", "--seconds", "75"],
+            }
         } else {
             open_steam_game();
             return Ok(());
@@ -160,6 +165,8 @@ fn main() -> windows::core::Result<()> {
         // The launcher starts above everything, so that the proof can click it.
         let above = if role == Role::Launcher {
             WS_EX_TOPMOST
+        } else if has(BEHIND) {
+            WS_EX_NOACTIVATE
         } else {
             WINDOW_EX_STYLE(0)
         };

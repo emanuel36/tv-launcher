@@ -21,7 +21,7 @@ tv-agent --quit
 tv-agent list [--art] [--all]
 tv-agent displays [--auto <number> <on|off>] [--data <folder>]
 tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>
-tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash|timeout|resume> \
+tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash|timeout|behind|resume> \
 --runs <n> --log <file>
 tv-agent prove-during-game --case <tap|other|full-screen|exit|close|asks|ignores|hangs|switch|\
 switch-no|switch-stuck|gap|freezes|ghost|crashes|steam-window> --runs <n> --log <file>
