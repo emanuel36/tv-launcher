@@ -3,16 +3,16 @@ use std::path::{Path, PathBuf};
 
 use tv_agent::art::Library;
 use tv_agent::launcher::{self, Options};
-use tv_agent::prove_return::{self, Case};
 use tv_agent::store::Online;
-use tv_agent::{folder_games, system};
+use tv_agent::{folder_games, prove_return, prove_round_trip, system};
 use tv_core::steam;
 
 const USAGE: &str = "\
 tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--only <id>] [--offline] \
 [--log <file>]
 tv-agent list [--art]
-tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>";
+tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>
+tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash> --runs <n> --log <file>";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -20,6 +20,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         && command == "bring-back"
     {
         return prove_return::bring_back(window.parse()?);
+    }
+    if let [command, key, pid] = args.as_slice()
+        && command == "press-key"
+    {
+        prove_round_trip::press_key(key.parse()?, pid.parse()?);
+        return Ok(());
     }
     if args.first().is_some_and(|command| command == "left-click") {
         prove_return::left_click();
@@ -46,12 +52,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             data,
         });
     }
-    let case = value("--case").and_then(Case::parse);
     let runs = value("--runs").and_then(|runs| runs.parse().ok());
-    match (args.first().map(String::as_str), case, runs, value("--log")) {
-        (Some("prove-return"), Some(case), Some(runs), Some(log)) => {
-            prove_return::run(case, runs, Path::new(log))
-        }
+    let (Some(command), Some(case), Some(runs), Some(log)) =
+        (args.first(), value("--case"), runs, value("--log"))
+    else {
+        return Err(USAGE.into());
+    };
+    let log = Path::new(log);
+    let return_case = prove_return::Case::parse(case);
+    let trip_case = prove_round_trip::Case::parse(case);
+    match (command.as_str(), return_case, trip_case) {
+        ("prove-return", Some(case), _) => prove_return::run(case, runs, log),
+        ("prove-round-trip", _, Some(case)) => prove_round_trip::run(case, runs, log),
         _ => Err(USAGE.into()),
     }
 }

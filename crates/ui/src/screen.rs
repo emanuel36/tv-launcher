@@ -208,13 +208,15 @@ impl Screens {
 
     /// Takes the state of the game of the moment and leaves the screens that it makes wrong.
     fn follow(&mut self, status: Status) {
+        let was_running = matches!(self.status, Status::Running(_));
         self.status = status;
         self.place = match (&self.status, self.place) {
             (Status::TimedOut(_), _) => Place::Menu {
                 menu: Menu::TimedOut,
                 focused: 0,
             },
-            (Status::Running(_), Place::Opening) => Place::Opening,
+            // The art stays behind the game until the interface is in front again.
+            (Status::Running(_), Place::Opening) if !was_running => Place::Opening,
             (Status::Running(_), _) => Place::Home,
             (Status::Opening(_), place) => match place {
                 Place::Menu {
@@ -463,6 +465,9 @@ mod tests {
         press(&mut screens, &[A]);
         screens.receive(running("a"));
         assert_eq!(screens.view(), View::Opening(0));
+        // Said again when the interface comes to the front, as the game is gone or minimized.
+        screens.receive(running("a"));
+        assert_eq!(screens.view(), View::Home);
         let mut screens = with(&["a", "b"]);
         press(&mut screens, &[A, B, Right, A]);
         screens.receive(running("a"));

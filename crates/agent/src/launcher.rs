@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use tv_core::game::{Card, FromUi, Game, Launch, ToUi, from_line, to_line};
+use tv_core::game::{Card, FromUi, Game, Launch, Status, ToUi, from_line, to_line};
 use tv_core::pad_input::PadInput;
 use tv_core::session::{Change, GRACE, Play, Session, Window};
 use tv_core::steam;
@@ -217,6 +217,10 @@ impl Launcher {
             if in_front && !self.was_in_front {
                 // The user may still hold a button of the game that closed.
                 self.pads.iter_mut().for_each(PadInput::ignore_held);
+                // Shows the main screen at once, and not only when it is sure that the game ended.
+                if matches!(self.session.status(), Status::Running(_)) {
+                    self.send(&ToUi::Status(self.session.status()));
+                }
             }
             self.was_in_front = in_front;
             self.read_pads(in_front);
@@ -236,6 +240,7 @@ impl Launcher {
             Event::Ui(number, message) if Some(number) == current => match message {
                 FromUi::Ready => {
                     self.log("ready");
+                    self.tries = TRIES;
                     self.send(&ToUi::Controller(self.connected.contains(&true)));
                     self.refresh();
                     self.send(&ToUi::Status(self.session.status()));
@@ -305,7 +310,6 @@ impl Launcher {
             process,
             input,
         });
-        self.tries = TRIES;
         self.log("interface opened");
         Ok(())
     }
@@ -490,14 +494,18 @@ impl Launcher {
     /// Lets the game take the front from the interface, which is the one allowed to give it.
     fn hand_over(&mut self, window: HWND, pids: &[u32]) {
         let has_front = || pids.contains(&process_of(foreground()));
-        if !has_front() {
+        let by_itself = has_front();
+        if !by_itself {
             self.send(&ToUi::Front(window.0 as isize));
             let start = Instant::now();
             while !has_front() && start.elapsed() < HAND_OVER {
                 sleep(READ);
             }
         }
-        self.log(format!("the game is in front: {}", has_front()));
+        self.log(format!(
+            "the game is in front: {}, by itself: {by_itself}",
+            has_front()
+        ));
     }
 
     /// The game closed, so the interface comes back.

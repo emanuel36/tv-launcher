@@ -3,6 +3,11 @@
 //! `tv-agent prove-return` copies it into three sibling folders, `launcher`, `game` and `cover`, so
 //! that each one is found by its folder, as a real game is.
 //!
+//! `tv-agent prove-round-trip` uses it as the games and as Steam. Real games get no arguments, so
+//! without them it reads `args.txt`, next to it.
+//!
+//! - `steam://rungameid/<id>`: acts as Steam, which takes a second to open the game.
+//! - `--game --small <n> --seconds <n>`: a small window first, then the game in another process.
 //! - `--launcher --game-seconds <n> [--respawn] [--cover]`: opens a game on each click.
 //! - `--game --seconds <n> [--respawn]`: closes by itself. With `--respawn`, a copy starts first.
 //! - `--plain --game-seconds <n>`: stays open between the launcher and the game it opens.
@@ -11,8 +16,11 @@ use std::cell::RefCell;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
+use std::thread::sleep;
+use std::time::Duration;
 
 use tv_agent::prove_return::FILE_NAME;
+use tv_agent::prove_round_trip::STEAM_GAME;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_SINGLELINE,
@@ -28,6 +36,7 @@ const NO_WINDOW: u32 = 0x0800_0000;
 const CLOSE_TIMER: usize = 1;
 const COPY_TIMER: usize = 2;
 const GAME_TIMER: usize = 3;
+const LARGE_TIMER: usize = 4;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Role {
@@ -53,7 +62,16 @@ fn with_state<T>(action: impl FnOnce(&State) -> T) -> Option<T> {
 }
 
 fn main() -> windows::core::Result<()> {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg.starts_with("steam://rungameid/")) {
+        sleep(Duration::from_secs(1));
+        let _ = Command::new(own_folder().join(STEAM_GAME).join(FILE_NAME)).spawn();
+        return Ok(());
+    }
+    if args.len() == 1 {
+        let saved = std::fs::read_to_string(own_folder().join("args.txt")).unwrap_or_default();
+        args.extend(saved.split_whitespace().map(str::to_owned));
+    }
     let has = |name: &str| args.iter().any(|arg| arg == name);
     let number = |name: &str| {
         let at = args.iter().position(|arg| arg == name)?;
@@ -93,6 +111,11 @@ fn main() -> windows::core::Result<()> {
         } else {
             WINDOW_EX_STYLE(0)
         };
+        let small = number("--small").filter(|_| role == Role::Game);
+        let (width, height) = match small {
+            Some(_) => (640, 360),
+            None => (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)),
+        };
         let window = CreateWindowExW(
             above,
             class.lpszClassName,
@@ -100,8 +123,8 @@ fn main() -> windows::core::Result<()> {
             WS_POPUP | WS_VISIBLE,
             0,
             0,
-            GetSystemMetrics(SM_CXSCREEN),
-            GetSystemMetrics(SM_CYSCREEN),
+            width,
+            height,
             None,
             None,
             Some(class.hInstance),
@@ -109,6 +132,9 @@ fn main() -> windows::core::Result<()> {
         )?;
         match role {
             Role::Launcher => {}
+            Role::Game if small.is_some() => {
+                SetTimer(Some(window), LARGE_TIMER, small.unwrap_or(1) * 1000, None);
+            }
             Role::Game => {
                 SetTimer(Some(window), CLOSE_TIMER, seconds * 1000, None);
                 if has("--respawn") {
@@ -130,13 +156,15 @@ fn main() -> windows::core::Result<()> {
     Ok(())
 }
 
+fn own_folder() -> PathBuf {
+    let own = std::env::current_exe().expect("the program knows its own path");
+    own.parent().expect("a program is in a folder").to_owned()
+}
+
 /// The copy of this program in a sibling folder.
 fn sibling(folder: &str) -> PathBuf {
-    let own = std::env::current_exe().expect("the program knows its own path");
-    let root = own
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("runs from a folder of the proof");
+    let own = own_folder();
+    let root = own.parent().expect("runs from a folder of the proof");
     root.join(folder).join(FILE_NAME)
 }
 
@@ -194,6 +222,15 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
                     }
                     COPY_TIMER | GAME_TIMER => {
                         with_state(|state| open_game(state.seconds, false));
+                    }
+                    LARGE_TIMER => {
+                        let seconds = with_state(|state| state.seconds).unwrap_or(2).to_string();
+                        let own = own_folder().join(FILE_NAME);
+                        let _ = Command::new(own)
+                            .args(["--game", "--seconds", &seconds])
+                            .spawn();
+                        // For a moment there are two, as when a real one gives way to the game.
+                        SetTimer(Some(window), CLOSE_TIMER, 300, None);
                     }
                     _ => {}
                 }

@@ -7,6 +7,7 @@ pub mod launcher;
 pub mod played;
 pub mod processes;
 pub mod prove_return;
+pub mod prove_round_trip;
 pub mod store;
 pub mod system;
 pub mod xinput;
