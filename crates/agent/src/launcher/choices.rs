@@ -11,8 +11,8 @@ use super::{Launcher, log_name};
 use crate::tv::Order;
 
 impl Launcher {
-    /// Changes the settings. If they cannot be saved, they work until the program ends.
-    pub(super) fn change(&mut self, change: impl Fn(&mut Settings)) {
+    /// Changes the settings. If they cannot be saved now, they are later.
+    pub(super) fn change(&mut self, change: impl Fn(&mut Settings) + 'static) {
         if let Err(error) = self.tv.change(change) {
             let code = error.raw_os_error();
             self.log(format!("the settings were not saved: {code:?}"));
@@ -28,7 +28,7 @@ impl Launcher {
             }
             return;
         }
-        self.change(|settings| row.set(settings, value));
+        self.change(move |settings| row.set(settings, value));
         match row {
             Row::Steam | Row::SortBy => {
                 self.send_games();
@@ -48,7 +48,8 @@ impl Launcher {
 
     pub(super) fn set_auto(&mut self, id: &str, is_on: bool) {
         self.log(format!("a display opens by itself: {is_on}"));
-        self.change(|settings| {
+        let id = id.to_owned();
+        self.change(move |settings| {
             let known = settings.displays.iter_mut().find(|it| it.id == id);
             known.into_iter().for_each(|it| it.auto = is_on);
         });
@@ -56,7 +57,8 @@ impl Launcher {
 
     pub(super) fn show_game(&mut self, id: &str, is_shown: bool) {
         self.log(format!("{} is shown: {is_shown}", log_name(id)));
-        self.change(|settings| _ = settings.chosen.insert(id.to_owned(), is_shown));
+        let game = id.to_owned();
+        self.change(move |settings| _ = settings.chosen.insert(game.clone(), is_shown));
         self.send_games();
         if is_shown {
             self.ask_for_art();

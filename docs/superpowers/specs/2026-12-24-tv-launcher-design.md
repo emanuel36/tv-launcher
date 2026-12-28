@@ -106,7 +106,10 @@ takes care of both.
   rest waits until it ends.
 - **Undoing:** the sound goes back at once. Resolution, refresh rate and HDR are saved per display
   and can only be undone while it is active: at once with Exit, or the next time the TV is back if
-  it was turned off. The state is kept on disk, to survive a crash.
+  it was turned off. The state is kept on disk, to survive a crash. What does not work at once, such
+  as the sound of a headset that is not ready yet, is tried again for a minute.
+- **Settings file with an error:** it is kept as `settings.broken`, the original settings are used,
+  and a notice says so until the user presses a button that is not a direction.
 - A failure in sound, refresh rate or HDR does not stop the launcher from opening.
 - **Reopening:** after Exit, a tap on the Xbox button. The Start menu shortcut also opens it by hand
   on any display. **(proposal)**

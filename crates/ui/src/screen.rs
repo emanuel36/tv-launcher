@@ -103,6 +103,8 @@ pub struct Screens {
     settings: Settings,
     /// Whether the settings are those of the agent already.
     has_settings: bool,
+    /// The user has not seen yet that the settings were lost.
+    lost_settings: bool,
     /// The ids of the displays that are connected.
     connected: Vec<String>,
     /// Everything that can be shown. `None` until the agent sends it.
@@ -135,6 +137,10 @@ impl Screens {
 
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    pub fn lost_settings(&self) -> bool {
+        self.lost_settings
     }
 
     pub fn pads(&self) -> &[Pad] {
@@ -182,6 +188,7 @@ impl Screens {
                 (self.settings, self.has_settings) = (*settings, true);
                 self.start_first_use();
             }
+            ToUi::SettingsLost => self.lost_settings = true,
             ToUi::Connected(ids) => self.connected = ids,
             ToUi::Found(found) => {
                 self.take_found(found);
@@ -233,6 +240,8 @@ impl Screens {
 
     /// Acts on a button and returns what the agent must do, if anything.
     pub fn press(&mut self, button: Button) -> Option<FromUi> {
+        // Whoever only moves the focus may still be reading.
+        self.lost_settings &= !matches!(button, A | B | X | Button::Menu | Button::View);
         match self.place() {
             Place::Home => return self.press_home(button),
             Place::Opening => match (button, &self.status) {

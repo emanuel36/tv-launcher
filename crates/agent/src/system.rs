@@ -147,3 +147,19 @@ pub fn open_program(program: &Path) -> Result<()> {
         opened
     }
 }
+#[cfg(test)]
+mod tests {
+    use windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
+
+    use super::*;
+
+    /// The time played is measured with it. On a PC that slept since it started, a clock that
+    /// counts the sleep fails here.
+    #[test]
+    fn the_clock_leaves_out_what_the_pc_slept() {
+        let mut awake = 0;
+        unsafe { QueryUnbiasedInterruptTime(&mut awake) }.unwrap();
+        let awake = Duration::from_nanos(awake * 100);
+        assert!(awake_time().abs_diff(awake) < Duration::from_secs(1));
+    }
+}

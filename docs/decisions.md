@@ -157,3 +157,13 @@ Decided while writing and building phase 7, without stops, and not reviewed by t
    turns it on the first time.
 6. **Installing** is a command, `tv-launcher --install`, without an installer. Uninstalling leaves
    the settings.
+
+## Small failures corrected later
+
+Also on 2026-12-28, chosen by the user from the list of what was left:
+
+1. **Sound and HDR** that cannot be undone at once are tried again for a minute. After that, the
+   sound stays where Windows put it, and HDR waits for the next time.
+2. **A TV that already had the sound** before it was chosen does not count as the desk.
+3. **A settings file with an error** is told on the screen.
+4. **A change that could not be saved** is tried again every 10 s and when the launcher ends.

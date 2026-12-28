@@ -159,6 +159,9 @@ fn displays(data: &Path, change: Option<(usize, bool)>) -> Result<(), Box<dyn Er
     };
     let mut settings = file.read();
     meet(&mut settings);
+    if file.was_put_aside() {
+        println!("The settings had an error. The old file is now settings.broken.");
+    }
     if let Some((number, on)) = change {
         let known = number.checked_sub(1);
         let known = known.and_then(|index| settings.displays.get(index));

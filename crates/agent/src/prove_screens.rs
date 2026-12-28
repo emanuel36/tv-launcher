@@ -18,13 +18,13 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::core::HSTRING;
 
+use crate::browse;
 use crate::launcher::SETTINGS;
 use crate::processes::{pids_in_folder, real_path};
 use crate::prove_during_game::hold;
 use crate::prove_return::FILE_NAME;
 use crate::prove_round_trip::{self as trip, Stage};
 use crate::settings_file::SettingsFile;
-use crate::{browse, files};
 
 const DOWN: u16 = 0x0002;
 const RIGHT: u16 = 0x0008;
@@ -114,7 +114,8 @@ impl Proof {
         let settings = SettingsFile::new(file.clone());
         let folder_id = settings.read().chosen.into_keys().next();
         if case == Case::FirstUse {
-            files::save(&file, &Settings::default())?;
+            // With an error, it is the same as a new one.
+            fs::write(&file, "{ \"hdr\": flase }")?;
         }
         let stage = Stage::start(trip::Case::Folder, &mut command, &root, &folder_game, log)?;
         Ok(Self {
@@ -237,6 +238,13 @@ impl Proof {
 
     fn first_use(&mut self) -> Outcome<()> {
         let folder = self.folder_id.clone();
+        if !self.root.join("data").join("settings.broken").is_file() {
+            return Err("the file with an error was not kept".into());
+        }
+        let told = fs::read_to_string(self.root.join("data").join("agent.log"))?;
+        if !told.contains("the settings had an error") {
+            return Err("nobody told of the file with an error".into());
+        }
         // Games without a store start off.
         self.press(&[A])?;
         self.expect_shown(&folder, true)?;

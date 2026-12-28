@@ -155,6 +155,7 @@ pub fn run(options: Options) -> Outcome<()> {
     };
     let outcome = opened.and_then(|()| launcher.play());
     launcher.close_ui();
+    launcher.follow_settings();
     launcher.undo_tv();
     match &outcome {
         Ok(()) => launcher.log("exit"),
@@ -368,6 +369,7 @@ impl Launcher {
             self.follow_mouse(in_front);
             self.read_pads(in_front);
             self.follow_power();
+            self.follow_settings();
             self.open_later();
             self.give_front();
             self.update_cover();

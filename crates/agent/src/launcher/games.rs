@@ -297,7 +297,8 @@ impl Launcher {
             Brought::Program { path, listed, .. } => {
                 let id = listed.game.id.clone();
                 self.log(format!("added {}", log_name(&id)));
-                self.change(|settings| keep(settings, &id, &path));
+                let program = path.clone();
+                self.change(move |settings| keep(settings, &id, &program));
                 put(&mut self.all, (*listed).clone());
                 separate(&mut self.all);
                 self.send_games();

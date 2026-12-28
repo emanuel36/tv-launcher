@@ -206,20 +206,39 @@ pub struct Before {
     pub hdr: BTreeMap<String, bool>,
     /// The last output with the sound that was not of a TV.
     pub desk_sound: Option<String>,
+    /// The one before it, since the program started.
+    #[serde(skip)]
+    older_sound: Option<String>,
+}
+
+/// What to do about the HDR of a display after a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HdrUndo {
+    /// It is as it was.
+    Done,
+    Set(bool),
+    /// Windows does not tell how it is now.
+    Later,
 }
 
 impl Before {
     /// Takes note of the output that has the sound now, without a session.
     pub fn saw_sound(&mut self, output: &str, is_of_tv: bool) {
         if !is_of_tv && self.sound.is_none() {
-            self.desk_sound = Some(output.to_owned());
+            let old = self.desk_sound.replace(output.to_owned());
+            if self.desk_sound != old {
+                self.older_sound = old;
+            }
         }
     }
 
-    /// The sound is about to move to a TV. Windows may have moved it already.
-    pub fn start_sound(&mut self) {
+    /// The sound is about to move to the output of a TV. Windows may have moved it already, even
+    /// long before the user chose this TV.
+    pub fn start_sound(&mut self, output: &str) {
         if self.sound.is_none() {
-            self.sound.clone_from(&self.desk_sound);
+            let is_other = |it: &&String| *it != output;
+            let desk = self.desk_sound.as_ref().filter(is_other);
+            self.sound = desk.or(self.older_sound.as_ref()).cloned();
         }
     }
 
@@ -231,6 +250,25 @@ impl Before {
     /// The output to give the sound back to, unless the user moved it away from the TV.
     pub fn sound_to_restore(&self, changed_by_hand: bool) -> Option<&str> {
         self.sound.as_deref().filter(|_| !changed_by_hand)
+    }
+
+    /// Takes note of a try to give the sound back, and returns whether to try again. The output may
+    /// be ready only later, such as a headset without a cable.
+    pub fn end_sound(&mut self, is_back: bool, is_last: bool) -> bool {
+        if is_back || is_last {
+            self.sound = None;
+        }
+        self.sound.is_some()
+    }
+
+    /// What to do about the HDR of a display, by how it is now. `None` if nothing was changed.
+    pub fn hdr_to_undo(&self, display: &str, is_on: Option<bool>) -> Option<HdrUndo> {
+        let was_on = *self.hdr.get(display)?;
+        Some(match is_on {
+            None => HdrUndo::Later,
+            Some(is_on) if is_on != was_on => HdrUndo::Set(was_on),
+            Some(_) => HdrUndo::Done,
+        })
     }
 }
 #[cfg(test)]
@@ -444,7 +482,7 @@ mod tests {
         let mut before = Before::default();
         before.saw_sound("headset", false);
         before.saw_sound("tv", true);
-        before.start_sound();
+        before.start_sound("tv");
         assert_eq!(before.sound_to_restore(false), Some("headset"));
     }
 
@@ -452,12 +490,12 @@ mod tests {
     fn two_crashes_keep_the_first_sound() {
         let mut before = Before::default();
         before.saw_sound("headset", false);
-        before.start_sound();
+        before.start_sound("tv");
         for now in ["tv", "other"] {
             let text = serde_json::to_string(&before).unwrap();
             before = serde_json::from_str(&text).unwrap();
             before.saw_sound(now, now == "tv");
-            before.start_sound();
+            before.start_sound("tv");
         }
         assert_eq!(before.sound_to_restore(false), Some("headset"));
     }
@@ -466,7 +504,7 @@ mod tests {
     fn a_sound_changed_by_hand_stays() {
         let mut before = Before::default();
         before.saw_sound("headset", false);
-        before.start_sound();
+        before.start_sound("tv");
         assert_eq!(before.sound_to_restore(true), None);
     }
 
@@ -478,5 +516,49 @@ mod tests {
         before.start_hdr("b", false);
         assert_eq!(before.hdr.get("a"), Some(&false));
         assert_eq!(before.hdr.len(), 2);
+    }
+
+    #[test]
+    fn a_tv_that_had_the_sound_before_is_not_the_desk() {
+        let mut before = Before::default();
+        before.saw_sound("headset", false);
+        // The TV was on for a while, and was not chosen yet.
+        before.saw_sound("tv", false);
+        before.saw_sound("tv", false);
+        before.start_sound("tv");
+        assert_eq!(before.sound_to_restore(false), Some("headset"));
+        // With nothing else known, there is nothing to give back.
+        let mut before = Before::default();
+        before.saw_sound("tv", false);
+        before.start_sound("tv");
+        assert_eq!(before.sound_to_restore(false), None);
+    }
+
+    #[test]
+    fn the_sound_waits_for_its_output() {
+        let mut before = Before::default();
+        before.saw_sound("headset", false);
+        before.start_sound("tv");
+        assert!(before.end_sound(false, false));
+        assert_eq!(before.sound_to_restore(false), Some("headset"));
+        assert!(!before.end_sound(true, false));
+        assert_eq!(before.sound_to_restore(false), None);
+        // It does not wait for ever.
+        before.start_sound("tv");
+        assert!(!before.end_sound(false, true));
+        assert_eq!(before.sound_to_restore(false), None);
+    }
+
+    #[test]
+    fn hdr_waits_until_windows_tells_how_it_is() {
+        let mut before = Before::default();
+        assert_eq!(before.hdr_to_undo("tv", Some(true)), None);
+        before.start_hdr("tv", false);
+        assert_eq!(before.hdr_to_undo("tv", None), Some(HdrUndo::Later));
+        assert_eq!(
+            before.hdr_to_undo("tv", Some(true)),
+            Some(HdrUndo::Set(false))
+        );
+        assert_eq!(before.hdr_to_undo("tv", Some(false)), Some(HdrUndo::Done));
     }
 }

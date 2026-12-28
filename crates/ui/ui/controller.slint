@@ -192,6 +192,7 @@ export component Cards inherits Rectangle {
 
 export component Toast inherits Rectangle {
     in property <string> text;
+    in property <bool> has-pad;
 
     property <length> u: root.width / 100;
 
@@ -210,7 +211,7 @@ export component Toast inherits Rectangle {
             padding-right: 2 * root.u;
             spacing: 1 * root.u;
 
-            VerticalLayout {
+            if root.has-pad: VerticalLayout {
                 alignment: center;
 
                 PadDrawing {

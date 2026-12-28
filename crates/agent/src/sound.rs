@@ -103,12 +103,6 @@ impl Sound {
     }
 }
 
-/// The output that gets the sound back, if it is still there. Otherwise, the choice of Windows
-/// stays.
-pub fn restore(saved: Option<&str>, is_available: impl Fn(&str) -> bool) -> Option<&str> {
-    saved.filter(|output| is_available(output))
-}
-
 fn id(device: &IMMDevice) -> Option<String> {
     unsafe {
         let text = device.GetId().ok()?;
@@ -149,12 +143,5 @@ mod tests {
                 None => println!("this display has no sound"),
             }
         }
-    }
-
-    #[test]
-    fn an_unplugged_output_is_not_restored() {
-        assert_eq!(restore(Some("headset"), |_| true), Some("headset"));
-        assert_eq!(restore(Some("headset"), |_| false), None);
-        assert_eq!(restore(None, |_| true), None);
     }
 }

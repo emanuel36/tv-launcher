@@ -10,12 +10,21 @@ use serde::de::DeserializeOwned;
 /// Reads a file, or starts empty if it is missing. A broken one is kept with another name. It is
 /// an error if the file is there and cannot be read now.
 pub fn read<T: DeserializeOwned + Default>(file: &Path) -> io::Result<T> {
+    read_or(file, || ())
+}
+
+/// The same, and calls `is_broken` if the file was put aside.
+pub fn read_or<T: DeserializeOwned + Default>(
+    file: &Path,
+    is_broken: impl FnOnce(),
+) -> io::Result<T> {
     let text = match fs::read(file) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
         text => text?,
     };
     Ok(serde_json::from_slice(&text).unwrap_or_else(|_| {
         let _ = fs::rename(file, file.with_extension("broken"));
+        is_broken();
         T::default()
     }))
 }

@@ -890,3 +890,14 @@ fn a_game_that_starts_leaves_the_settings() {
     screens.receive(running("0"));
     assert_eq!(rows(&screens).2, 0);
 }
+
+#[test]
+fn tells_of_lost_settings_until_the_user_acts() {
+    let mut screens = with(&["a", "b"]);
+    assert!(!screens.lost_settings());
+    screens.receive(ToUi::SettingsLost);
+    press(&mut screens, &[Right, Down]);
+    assert!(screens.lost_settings());
+    press(&mut screens, &[A]);
+    assert!(!screens.lost_settings());
+}

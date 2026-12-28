@@ -132,6 +132,9 @@ labels! {
     ThisSession: "This session", "Nesta sessão", "Esta sesión";
     LowBattery: "Controller battery almost empty", "Bateria do controle quase vazia",
         "Batería del mando casi vacía";
+    SettingsLost: "The settings file had an error. The original settings are back",
+        "O arquivo de configurações tinha um erro. As originais voltaram",
+        "El archivo de ajustes tenía un error. Han vuelto los originales";
     LowBatteryPlugIn: "Controller battery almost empty. Plug it in soon",
         "Bateria do controle quase vazia. Conecte o cabo em breve",
         "Batería del mando casi vacía. Conecta el cable pronto";

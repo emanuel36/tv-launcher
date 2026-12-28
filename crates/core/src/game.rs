@@ -148,6 +148,8 @@ pub enum ToUi {
     /// The controllers that are connected.
     Pads(Vec<Pad>),
     Settings(Box<Settings>),
+    /// The file of the settings had an error, so they are those of a new launcher.
+    SettingsLost,
     /// The ids of the displays that are connected.
     Connected(Vec<String>),
     /// Everything that can be shown. `Games` only has what is.
