@@ -13,9 +13,10 @@ it, and it opens by itself on the displays the user chose. `tv-launcher` is a wo
 
 ## Status
 
-Phases 1 and 2 of `docs/superpowers/plans/2026-12-28-roadmap.md` are done: the PC was measured, and
-the launcher comes back to the front and draws the Showcase at 4K, with fake windows and test
-covers. No real game and no TV have been tried. Next: write the plan of phase 3, then its code.
+Phases 1 to 3 of `docs/superpowers/plans/2026-12-28-roadmap.md` are done: the launcher lists the
+installed games with their art, opens one and comes back when it closes. Tried with fake games and
+with one real game of Steam. The TV and the controller have not been tried with it. Next: write the
+plan of phase 4, then its code.
 
 - `crates/core`: logic without Windows calls. `crates/agent`: background process. `crates/ui`:
   interface.
@@ -23,6 +24,9 @@ covers. No real game and no TV have been tried. Next: write the plan of phase 3,
 - `tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>`
   repeats the return proof, after `cargo build -p tv-agent --bins --examples`. It takes the screen
   and clicks its own window.
+- `tv-agent` runs the launcher. `tv-agent list` shows the games it finds.
+- `tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash> --runs <n> --log <file>`, in
+  release and built the same way, repeats the whole trip. It takes the screen and presses keys.
 - `tv-ui --bench <seconds> --games <n> --size 3840x2160 --log <file>`, in release, repeats the 4K
   measurement.
 - The user does not want tests that need them to click or to use the controller.
