@@ -720,14 +720,62 @@ fn what_was_added_can_be_played() {
     press(&mut screens, &[X]);
     screens.receive(ToUi::Games(vec![card("0"), card("new")]));
     screens.receive(ToUi::Found(vec![found("0", true), found("new", true)]));
-    screens.receive(ToUi::Added(card("new")));
-    assert_eq!(screens.view(), View::Added(Box::new(card("new"))));
+    let path = PathBuf::from(r"D:\new.exe");
+    screens.receive(folder(None, vec![entry(r"D:\new.exe", Kind::Game)]));
+    press(&mut screens, &[A]);
+    let added = |id: &str| ToUi::Added {
+        path: path.clone(),
+        card: card(id),
+    };
+    screens.receive(added("new"));
+    let seen = |is_searched| {
+        let card = card("new");
+        View::Added(Box::new(Seen { card, is_searched }))
+    };
+    assert_eq!(screens.view(), seen(false));
+    // Even without images, the search is over.
+    screens.receive(ToUi::Art {
+        id: "new".into(),
+        art: Art::default(),
+    });
+    assert_eq!(screens.view(), seen(true));
     let mut back = screens.clone();
     press(&mut back, &[B]);
     assert_eq!(grid(&back).2, 1);
     let play = Some(FromUi::Play("new".into()));
     assert_eq!(press(&mut screens, &[A]), play);
     assert_eq!(screens.view(), View::Opening(1));
+}
+
+#[test]
+fn a_late_answer_does_not_take_the_screen() {
+    let mut screens = choosing(1);
+    press(&mut screens, &[X]);
+    screens.receive(folder(None, vec![entry(r"D:\new.exe", Kind::Game)]));
+    assert!(press(&mut screens, &[A]).is_some());
+    // It is on its way already.
+    assert_eq!(press(&mut screens, &[A]), None);
+    // The user went up and came back to other folders.
+    press(&mut screens, &[B, X]);
+    screens.receive(ToUi::Added {
+        path: r"D:\new.exe".into(),
+        card: card("new"),
+    });
+    assert!(matches!(screens.view(), View::Add { .. }));
+}
+
+#[test]
+fn play_now_never_opens_another_game() {
+    let mut screens = choosing(1);
+    press(&mut screens, &[X]);
+    screens.receive(folder(None, vec![entry(r"D:\new.exe", Kind::Game)]));
+    press(&mut screens, &[A]);
+    screens.receive(ToUi::Added {
+        path: r"D:\new.exe".into(),
+        card: card("new"),
+    });
+    assert_eq!(press(&mut screens, &[A]), None);
+    assert!(matches!(screens.view(), View::Choose { .. }));
 }
 
 #[test]

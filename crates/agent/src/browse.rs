@@ -8,6 +8,7 @@ use tv_core::game::{Entry, Kind};
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, GetDriveTypeW, GetLogicalDrives,
 };
+use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetThreadErrorMode};
 use windows::core::HSTRING;
 
 use crate::folder_games::{is_game_program, is_program};
@@ -30,6 +31,8 @@ pub fn drives(is_wanted: impl Fn(u32) -> bool) -> Vec<PathBuf> {
 /// What is inside a folder, or the drives without one. Folders come first, each group by name. One
 /// that cannot be read is empty.
 pub fn list(folder: Option<&Path>) -> Vec<Entry> {
+    // Otherwise Windows may ask for the card of an empty reader, in a dialog of its own.
+    let _ = unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, None) };
     let Some(folder) = folder else {
         let entry = |drive: PathBuf| Entry {
             name: drive.to_string_lossy().trim_end_matches('\\').to_owned(),
@@ -82,7 +85,19 @@ fn is_uninstaller(program: &Path) -> bool {
 }
 #[cfg(test)]
 mod tests {
+    use windows::Win32::System::Diagnostics::Debug::GetThreadErrorMode;
+
     use super::*;
+
+    /// An empty card reader would open a dialog that the controller cannot close.
+    #[test]
+    fn windows_asks_for_no_disk() {
+        list(None);
+        assert_ne!(
+            unsafe { GetThreadErrorMode() } & SEM_FAILCRITICALERRORS.0,
+            0
+        );
+    }
 
     #[test]
     fn tells_what_each_thing_is() {

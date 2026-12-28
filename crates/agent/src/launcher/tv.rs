@@ -117,11 +117,20 @@ impl Tv {
         self.active.iter().map(|it| it.id.clone()).collect()
     }
 
-    /// The first display where the launcher opens by itself.
+    /// The display of the launcher.
     pub fn chosen(&self) -> Option<&Display> {
-        let mut active = self.active.iter();
-        active.find(|display| self.settings.is_auto(&display.id))
+        chosen(&self.active, &self.settings, self.session.display())
     }
+}
+
+/// The display of the session, or the first one where the launcher opens by itself.
+fn chosen<'a>(
+    active: &'a [Display],
+    settings: &Settings,
+    session: Option<&str>,
+) -> Option<&'a Display> {
+    let of_session = active.iter().find(|it| Some(it.id.as_str()) == session);
+    of_session.or_else(|| active.iter().find(|it| settings.is_auto(&it.id)))
 }
 
 impl Launcher {
@@ -265,6 +274,34 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_outlives_its_setting() {
+        let display = |id: &str| Display {
+            id: id.into(),
+            name: id.into(),
+            position: (0, 0),
+            is_virtual: false,
+        };
+        let active = [display("monitor"), display("tv"), display("other")];
+        let mut settings = Settings::default();
+        active.iter().for_each(|it| _ = settings.meet(it));
+        let id = |settings: &Settings, session| {
+            chosen(&active, settings, session).map(|it| it.id.as_str())
+        };
+        settings
+            .displays
+            .iter_mut()
+            .for_each(|it| it.auto = it.id == "other");
+        assert_eq!(id(&settings, None), Some("other"));
+        // The user turned it off on the TV that shows the launcher.
+        assert_eq!(id(&settings, Some("tv")), Some("tv"));
+        settings.displays.iter_mut().for_each(|it| it.auto = false);
+        assert_eq!(id(&settings, Some("tv")), Some("tv"));
+        assert_eq!(id(&settings, None), None);
+        // It is not connected any more.
+        assert_eq!(id(&settings, Some("gone")), None);
+    }
 
     #[test]
     fn keeps_the_screen_on_every_30_seconds() {

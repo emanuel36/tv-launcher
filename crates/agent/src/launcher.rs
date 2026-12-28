@@ -154,6 +154,14 @@ pub fn run(options: Options) -> Outcome<()> {
     outcome
 }
 
+/// What the log calls a game. The names of the other programs of the user stay out of it.
+fn log_name(id: &str) -> String {
+    match id.strip_prefix("app-").and_then(|it| it.rsplit('-').next()) {
+        Some(hash) => format!("app-{hash}"),
+        None => id.to_owned(),
+    }
+}
+
 struct Launcher {
     options: Options,
     start: Instant,
@@ -221,7 +229,8 @@ impl Launcher {
         let library = |store| Library::new(options.data.clone(), options.steam.clone(), store);
         let tv_sender = sender.clone();
         let art = games::start_art(library(store()), sender.clone());
-        let programs = games::start_programs(library(store()), sender.clone());
+        let libraries = [library(store()), library(store())];
+        let programs = games::start_programs(libraries, sender.clone());
         let finder = games::start_finder(&options, sender.clone());
         let pad_source: Option<Box<dyn PadSource>> = match &options.pad {
             Some(file) => Some(Box::new(PadFile::new(file.clone()))),
@@ -679,4 +688,15 @@ impl Launcher {
 pub fn data_folder() -> Outcome<PathBuf> {
     let base = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
     Ok(Path::new(&base).join("tv-launcher"))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_log_has_no_names_of_programs() {
+        assert_eq!(log_name("app-my-program-00ff"), "app-00ff");
+        assert_eq!(log_name("steam-620"), "steam-620");
+        assert_eq!(log_name("pc-d-some-game"), "pc-d-some-game");
+    }
 }

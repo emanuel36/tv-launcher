@@ -6,13 +6,13 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use tv_core::battery::{Battery, Pad, warns};
-use tv_core::game::{Button, Card, Kind, Status};
+use tv_core::game::{Button, Kind, Status};
 use tv_core::labels::Label;
 use tv_core::rows::Row;
 use tv_core::settings::Icons;
 use tv_core::texts::{Language, Text, new_found, shown, text};
 use tv_ui::images::{ClearPixels, Face, Request};
-use tv_ui::screen::{COLUMNS, Item, Line, Tally, Value, View};
+use tv_ui::screen::{COLUMNS, Item, Line, Seen, Tally, Value, View};
 
 use super::App;
 use crate::{
@@ -195,9 +195,9 @@ impl App {
                 window.set_files(model(lines.map(|item| file(item, &say))));
                 window.set_focused((focused - first) as i32);
                 window.set_is_recognized(recognized.is_some());
-                if let Some(card) = &recognized {
-                    let notes = [Label::ImagesFound, Label::NoImages];
-                    self.draw_picture(window, card, notes, &say);
+                if let Some(seen) = &recognized {
+                    let notes = [Label::ImagesFound, Label::NoImages, Label::Program];
+                    self.draw_picture(window, seen, notes, &say);
                 }
                 let action = match items.get(focused) {
                     Some(Item::Previous) => Some(Label::Open),
@@ -217,9 +217,9 @@ impl App {
                 window.set_hints(model(hints));
                 Screen::Add
             }
-            View::Added(card) => {
-                let notes = [Label::Added, Label::AddedWithoutImages];
-                self.draw_picture(window, &card, notes, &say);
+            View::Added(seen) => {
+                let notes = [Label::Added, Label::AddedWithoutImages, Label::Added];
+                self.draw_picture(window, &seen, notes, &say);
                 window.set_hints(model([
                     hint(&["A"], say(Label::PlayNow)),
                     hint(&["B"], say(Label::BackToGames)),
@@ -337,12 +337,20 @@ impl App {
         ])));
     }
 
-    /// Shows a large picture of a game. The notes are for one with images and one without.
-    fn draw_picture(&mut self, window: &MainWindow, card: &Card, notes: [Label; 2], say: Say) {
+    /// Shows a large picture of a game. The notes are for one with images, one without and one
+    /// whose images were not looked for.
+    fn draw_picture(&mut self, window: &MainWindow, seen: &Seen, notes: [Label; 3], say: Say) {
+        let card = &seen.card;
         let has_cover = card.art.cover.is_some();
+        let [with, without, unknown] = notes;
+        let note = match (has_cover, seen.is_searched) {
+            (true, _) => with,
+            (false, true) => without,
+            (false, false) => unknown,
+        };
         window.set_recognized(Recognized {
             name: card.name.as_str().into(),
-            note: say(notes[usize::from(!has_cover)]),
+            note: say(note),
             named: !has_cover,
         });
         let face = Face::of(card);

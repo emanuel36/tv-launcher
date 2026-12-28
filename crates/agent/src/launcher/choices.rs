@@ -6,8 +6,8 @@ use tv_core::game::ToUi;
 use tv_core::rows::Row;
 use tv_core::settings::Settings;
 
-use super::Launcher;
 use super::games::{Program, Work};
+use super::{Launcher, log_name};
 use crate::tv::Order;
 
 impl Launcher {
@@ -48,7 +48,7 @@ impl Launcher {
     }
 
     pub(super) fn show_game(&mut self, id: &str, is_shown: bool) {
-        self.log(format!("{id} is shown: {is_shown}"));
+        self.log(format!("{} is shown: {is_shown}", log_name(id)));
         self.change(|settings| _ = settings.chosen.insert(id.to_owned(), is_shown));
         self.send_games();
         if is_shown {

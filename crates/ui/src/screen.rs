@@ -19,7 +19,7 @@ use tv_core::settings::Settings;
 use tv_core::texts::Text;
 
 use self::add::Browse;
-pub use self::add::Item;
+pub use self::add::{Item, Seen};
 use self::choose::Grid;
 pub use self::choose::{COLUMNS, Tally};
 use self::menus::Menu;
@@ -57,9 +57,9 @@ pub enum View {
         path: Option<PathBuf>,
         items: Vec<Item>,
         focused: usize,
-        recognized: Option<Card>,
+        recognized: Option<Seen>,
     },
-    Added(Box<Card>),
+    Added(Box<Seen>),
     /// The card with what is known of each controller.
     Pads,
 }
@@ -111,7 +111,7 @@ pub struct Screens {
     /// The grid was opened by the first use, and the user went on from it.
     from_first: bool,
     browse: Browse,
-    added: Option<Card>,
+    added: Option<Seen>,
     pads: Vec<Pad>,
 }
 
@@ -154,10 +154,15 @@ impl Screens {
             ToUi::Art { id, art } => {
                 let games = self.games.iter_mut().flatten();
                 let found = self.found.iter_mut().flatten().map(|found| &mut found.card);
-                let others = self.browse.card_mut().into_iter().chain(&mut self.added);
+                let seen = self.browse.seen_mut().into_iter().chain(&mut self.added);
+                let seen = seen.filter(|seen| seen.card.id == id).map(|seen| {
+                    // The agent only sends them after looking for them.
+                    seen.is_searched = true;
+                    &mut seen.card
+                });
                 games
                     .chain(found)
-                    .chain(others)
+                    .chain(seen)
                     .filter(|game| game.id == id)
                     .for_each(|game| game.art = art.clone());
             }
@@ -189,8 +194,12 @@ impl Screens {
                 }
             }
             ToUi::Folder { path, entries } => return self.take_folder(path, entries),
-            ToUi::Recognized { path, card } => self.take_recognized(path, card),
-            ToUi::Added(card) => self.take_added(card),
+            ToUi::Recognized {
+                path,
+                card,
+                is_searched,
+            } => self.take_recognized(path, Seen { card, is_searched }),
+            ToUi::Added { path, card } => self.take_added(path, card),
             ToUi::Press(_) | ToUi::Front(_) | ToUi::Call => {}
         }
         None
@@ -274,7 +283,7 @@ impl Screens {
             Place::Searching => View::Searching,
             Place::Add => self.view_add(),
             Place::Added => match &self.added {
-                Some(card) => View::Added(Box::new(card.clone())),
+                Some(seen) => View::Added(Box::new(seen.clone())),
                 None => View::Home,
             },
             Place::Pads => View::Pads,

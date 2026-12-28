@@ -8,14 +8,19 @@ use std::path::{Component, Path, PathBuf};
 use tv_core::game::{Game, Launch};
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile,
-    STGM_READ,
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoTaskMemFree, IPersistFile, STGM_READ,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_VALUE_TYPE, RRF_RT_REG_DWORD,
     RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
 };
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+use windows::Win32::UI::Shell::{
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
+    FOLDERID_PublicDesktop, FOLDERID_PublicDocuments, FOLDERID_PublicDownloads,
+    FOLDERID_SavedGames, FOLDERID_Videos, IShellLinkW, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath,
+    ShellLink,
+};
 use windows::core::{HSTRING, Interface, PWSTR, Result};
 
 use crate::folder_games::{FolderGame, ROOTS, is_game_program, is_program, product_name};
@@ -111,6 +116,40 @@ fn id(stem: &str, program: &Path) -> String {
     format!("app-{stem}-{hash:016x}")
 }
 
+/// The folders of Windows where people put anything, wherever they were moved to.
+fn known_folders() -> Vec<PathBuf> {
+    let ids = [
+        FOLDERID_Desktop,
+        FOLDERID_Documents,
+        FOLDERID_Downloads,
+        FOLDERID_Music,
+        FOLDERID_Pictures,
+        FOLDERID_PublicDesktop,
+        FOLDERID_PublicDocuments,
+        FOLDERID_PublicDownloads,
+        FOLDERID_SavedGames,
+        FOLDERID_Videos,
+    ];
+    let path = |id| unsafe {
+        let text = SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY, None).ok()?;
+        let path = text.to_string().ok();
+        CoTaskMemFree(Some(text.as_ptr().cast()));
+        path.map(PathBuf::from)
+    };
+    ids.into_iter().filter_map(path).collect()
+}
+
+/// Whether there is a program in a folder of this one, down to some levels.
+fn has_programs_below(folder: &Path, levels: usize) -> bool {
+    let folders = fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut folders = folders.map(|it| it.path()).filter(|it| it.is_dir());
+    let has_one = |folder: &Path| {
+        let mut files = fs::read_dir(folder).into_iter().flatten().flatten();
+        files.any(|it| is_game_program(&it.path()))
+    };
+    levels > 0 && folders.any(|it| has_one(&it) || has_programs_below(&it, levels - 1))
+}
+
 /// Whether programs that have nothing to do with each other live in this folder.
 fn is_shared(folder: &Path) -> bool {
     let normal = folder
@@ -118,7 +157,11 @@ fn is_shared(folder: &Path) -> bool {
         .filter(|it| matches!(it, Component::Normal(_)));
     let depth = normal.count();
     let name = folder.file_name().unwrap_or_default().to_string_lossy();
-    if depth == 0 || (depth == 1 && ROOTS.iter().any(|root| root.eq_ignore_ascii_case(&name))) {
+    // At the top of a drive, only one without other programs below may be of a single one.
+    let is_shared_top = || {
+        ROOTS.iter().any(|root| root.eq_ignore_ascii_case(&name)) || has_programs_below(folder, 2)
+    };
+    if depth == 0 || (depth == 1 && is_shared_top()) {
         return true;
     }
     let variable = |name| std::env::var_os(name).map(PathBuf::from);
@@ -137,26 +180,17 @@ fn is_shared(folder: &Path) -> bool {
         "PUBLIC",
         "TEMP",
     ];
-    if exact
-        .into_iter()
-        .filter_map(variable)
-        .any(|it| same(&it, folder))
-    {
+    let exact = exact.into_iter().filter_map(variable);
+    if exact.chain(known_folders()).any(|it| same(&it, folder)) {
         return true;
     }
-    // Downloads, Desktop and the like, wherever they are.
-    let profiles = ["USERPROFILE", "PUBLIC"].into_iter().filter_map(variable);
-    let is_of_profile = |profile: PathBuf| {
-        folder.parent().is_some_and(|parent| same(parent, &profile))
-            || folder
-                .parent()
-                .and_then(Path::parent)
-                .is_some_and(|it| same(it, &profile))
-                && name.eq_ignore_ascii_case("Desktop")
-    };
+    // Any other folder where people put things.
+    let profiles = ["USERPROFILE", "PUBLIC", "OneDrive", "OneDriveCommercial"];
+    let is_of_profile =
+        |profile: PathBuf| folder.parent().is_some_and(|parent| same(parent, &profile));
     let programs = variable("LOCALAPPDATA").map(|it| it.join("Programs"));
     is_of_windows(folder)
-        || profiles.into_iter().any(is_of_profile)
+        || profiles.into_iter().filter_map(variable).any(is_of_profile)
         || programs.is_some_and(|it| same(&it, folder))
 }
 
@@ -360,10 +394,33 @@ mod tests {
         for program in shared {
             assert_eq!(game(&program, None).unwrap().game.folder, program);
         }
+        if let Some(cloud) = std::env::var_os("OneDrive") {
+            let program = Path::new(&cloud).join(r"Any folder\game.exe");
+            assert_eq!(game(&program, None).unwrap().game.folder, program);
+        }
         let own = Path::new(r"D:\Games\Doom\doom.exe");
         let found = game(own, None).unwrap();
         assert_eq!(found.game.folder, Path::new(r"D:\Games\Doom"));
         assert_eq!(found.names, ["Doom", "doom"]);
+    }
+
+    #[test]
+    fn knows_the_folders_that_people_can_move() {
+        let known = known_folders();
+        assert!(known.len() >= 5);
+        assert!(known.iter().all(|it| is_shared(it)));
+    }
+
+    #[test]
+    fn sees_programs_in_the_folders_below() {
+        let root = std::env::temp_dir().join(format!("tv-below-{}", std::process::id()));
+        fs::create_dir_all(root.join(r"tool\bin")).unwrap();
+        fs::write(root.join("game.exe"), "").unwrap();
+        let alone = has_programs_below(&root, 2);
+        fs::write(root.join(r"tool\bin\tool.exe"), "").unwrap();
+        let (near, far) = (has_programs_below(&root, 1), has_programs_below(&root, 2));
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!([alone, near, far], [false, false, true]);
     }
 
     #[test]

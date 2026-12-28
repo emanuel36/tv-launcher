@@ -18,7 +18,17 @@ pub struct Browse {
     from: Option<PathBuf>,
     focused: usize,
     /// What the agent recognized in a program.
-    recognized: Option<(PathBuf, Card)>,
+    recognized: Option<(PathBuf, Seen)>,
+    /// The program that is being added.
+    adding: Option<PathBuf>,
+}
+
+/// What is known of a program.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    pub card: Card,
+    /// Its images were looked for in the store, so one without them has none.
+    pub is_searched: bool,
 }
 
 /// A line of the list.
@@ -30,8 +40,8 @@ pub enum Item {
 
 impl Browse {
     /// What was recognized, if anything.
-    pub fn card_mut(&mut self) -> Option<&mut Card> {
-        self.recognized.as_mut().map(|(_, card)| card)
+    pub fn seen_mut(&mut self) -> Option<&mut Seen> {
+        self.recognized.as_mut().map(|(_, seen)| seen)
     }
 
     fn items(&self) -> Vec<Item> {
@@ -91,13 +101,16 @@ impl Screens {
         (!is_known).then_some(FromUi::Look(program))
     }
 
-    pub(super) fn take_recognized(&mut self, path: PathBuf, card: Card) {
-        self.browse.recognized = Some((path, card));
+    pub(super) fn take_recognized(&mut self, path: PathBuf, seen: Seen) {
+        self.browse.recognized = Some((path, seen));
     }
 
-    pub(super) fn take_added(&mut self, card: Card) {
-        if self.place == Place::Add || self.place == Place::Added {
-            (self.place, self.added) = (Place::Added, Some(card));
+    /// Takes a game that was added, unless the user went on to something else.
+    pub(super) fn take_added(&mut self, path: PathBuf, card: Card) {
+        if self.place == Place::Add && self.browse.adding.as_ref() == Some(&path) {
+            let is_searched = false;
+            self.added = Some(Seen { card, is_searched });
+            self.place = Place::Added;
         }
     }
 
@@ -114,7 +127,7 @@ impl Screens {
                     Item::Previous => self.go_up(),
                     Item::Entry(Entry { path, kind, .. }) => match kind {
                         Kind::Folder => Some(self.browse(Some(path), None)),
-                        Kind::Game | Kind::Program => Some(FromUi::Add(path)),
+                        Kind::Game | Kind::Program => self.add(path),
                         Kind::Uninstaller => None,
                     },
                 };
@@ -123,6 +136,12 @@ impl Screens {
             _ => return None,
         }
         self.look()
+    }
+
+    fn add(&mut self, path: PathBuf) -> Option<FromUi> {
+        let is_on_its_way = self.browse.adding.as_ref() == Some(&path);
+        self.browse.adding = Some(path.clone());
+        (!is_on_its_way).then_some(FromUi::Add(path))
     }
 
     fn go_up(&mut self) -> Option<FromUi> {
@@ -135,11 +154,15 @@ impl Screens {
     }
 
     pub(super) fn press_added(&mut self, button: Button) -> Option<FromUi> {
-        let id = self.added.as_ref()?.id.clone();
+        let id = self.added.as_ref()?.card.id.clone();
         match button {
             A => {
                 // Whoever plays is done with choosing. The agent knows, as it added the program.
                 (self.settings.is_set_up, self.from_first) = (true, false);
+                if !self.games().iter().any(|game| game.id == id) {
+                    self.show_grid(Some(&id));
+                    return None;
+                }
                 self.place = Place::Home;
                 self.select(Some(&id));
                 self.play_selected()
@@ -161,7 +184,7 @@ impl Screens {
             focused: self.browse.focused,
             recognized: recognized
                 .filter(|(path, _)| Some(path) == program.as_ref())
-                .map(|(_, card)| card.clone()),
+                .map(|(_, seen)| seen.clone()),
         }
     }
 }

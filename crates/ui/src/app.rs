@@ -180,15 +180,7 @@ impl App {
             system::tick();
         }
         let shows_pads = self.shows_pads();
-        let answer = self.screens.press(button);
-        let selected = self.screens.selected();
-        if selected != self.navigation.selected() {
-            match button {
-                Button::Left => self.navigation.press(self.start.elapsed(), -1),
-                Button::Right => self.navigation.press(self.start.elapsed(), 1),
-                _ => self.jump(),
-            }
-        }
+        let answer = self.change(|screens| screens.press(button), Some(button));
         self.wait_for_rest();
         self.show();
         self.answers(answer, shows_pads)
@@ -197,10 +189,7 @@ impl App {
     /// The Xbox button, or Menu and View. Returns what to tell the agent.
     pub fn call(&mut self) -> Vec<FromUi> {
         let shows_pads = self.shows_pads();
-        let answer = self.screens.call();
-        if self.navigation.selected() != self.screens.selected() {
-            self.jump();
-        }
+        let answer = self.change(Screens::call, None);
         self.wait_for_rest();
         self.show();
         self.answers(answer, shows_pads)
@@ -224,8 +213,16 @@ impl App {
             ToUi::Games(_) if !self.resting && !self.rest.running() => self.wait_for_rest(),
             _ => {}
         }
+        let answer = self.change(|screens| screens.receive(message), None);
+        self.show();
+        self.answers(answer, shows_pads)
+    }
+
+    /// Changes the screens, and keeps the row and its covers in step with the games. Only the
+    /// button of a direction moves the row little by little.
+    fn change<T>(&mut self, act: impl FnOnce(&mut Screens) -> T, button: Option<Button>) -> T {
         let old: Vec<String> = self.ids();
-        let answer = self.screens.receive(message);
+        let answer = act(&mut self.screens);
         let new = self.ids();
         if old != new {
             let from: Vec<Option<usize>> = new
@@ -239,10 +236,13 @@ impl App {
             }
             self.jump();
         } else if self.navigation.selected() != self.screens.selected() {
-            self.jump();
+            match button {
+                Some(Button::Left) => self.navigation.press(self.start.elapsed(), -1),
+                Some(Button::Right) => self.navigation.press(self.start.elapsed(), 1),
+                _ => self.jump(),
+            }
         }
-        self.show();
-        self.answers(answer, shows_pads)
+        answer
     }
 
     /// Takes an image that was asked for, unless something newer was asked for since.
@@ -508,5 +508,45 @@ impl App {
         };
         window.set_name(game.name.as_str().into());
         window.set_note(note.into());
+    }
+}
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use tv_core::game::{Art, Card};
+    use tv_core::settings::Settings;
+
+    use super::*;
+
+    fn card(id: usize) -> Card {
+        Card {
+            id: id.to_string(),
+            name: id.to_string(),
+            minutes: None,
+            last_played: None,
+            from_steam: true,
+            icon: None,
+            art: Art::default(),
+        }
+    }
+
+    /// The row moves by itself, so it must always be on the game with the name.
+    #[test]
+    fn the_row_follows_a_game_that_is_hidden() {
+        use Button::{A, Left, Right, X};
+        let window = slint::Weak::default();
+        let mut app = App::new(window, Language::English, None, channel().0);
+        app.receive(ToUi::Settings(Box::new(Settings {
+            sounds: false,
+            ..Settings::default()
+        })));
+        app.receive(ToUi::Games((0..5).map(card).collect()));
+        for button in [X, A, Left, Left, Right, Right, Right] {
+            app.press(button);
+            assert_eq!(app.navigation.selected(), app.screens.selected());
+            assert_eq!(app.covers.len(), app.games());
+        }
+        assert_eq!(app.games(), 4);
     }
 }

@@ -8,7 +8,7 @@ use tv_core::game::{Card, Entry, Found, Game, Launch, ToUi};
 use tv_core::settings::{Settings, Sort};
 use tv_core::steam;
 
-use super::{Event, Launcher, Options};
+use super::{Event, Launcher, Options, log_name};
 use crate::art::Library;
 use crate::folder_games::{self, FolderGame};
 use crate::processes::{is_inside, real_path};
@@ -23,24 +23,49 @@ pub(super) struct Listed {
     /// It is a game for sure, so its name may be searched in a store. The names of the other
     /// programs of the user are private.
     is_game: bool,
+    /// Its folder is in a place only for games, so everything in it is of this game.
+    owns_folder: bool,
+    /// The user added it by hand, so it is there even without the games of Steam.
+    is_by_hand: bool,
     /// It was not there when the launcher started, and whether a search already told it.
     is_new: bool,
     is_told: bool,
 }
 
 impl Listed {
+    /// `is_game` is for one of a place only for games.
     fn new(found: FolderGame, is_game: bool) -> Self {
         Self {
             game: found.game,
             names: found.names,
             is_game,
+            owns_folder: is_game,
+            is_by_hand: false,
             is_new: false,
             is_told: false,
         }
     }
 
+    /// What it opens, if it is not up to Steam.
+    fn program(&self) -> Option<&PathBuf> {
+        match &self.game.launch {
+            Launch::Program(program) => Some(program),
+            Launch::Steam(_) => None,
+        }
+    }
+
     fn is_from_steam(&self) -> bool {
         matches!(self.game.launch, Launch::Steam(_))
+    }
+
+    /// Whether the settings of the games of Steam decide if it is there.
+    fn follows_steam(&self) -> bool {
+        self.is_from_steam() && !self.is_by_hand
+    }
+
+    /// Whether its name may go to the store when the user only looks at it.
+    fn may_search(&self) -> bool {
+        self.owns_folder
     }
 }
 
@@ -77,11 +102,12 @@ pub(super) enum Brought {
         is_search: bool,
     },
     Folder(Option<PathBuf>, Vec<Entry>),
-    /// What a program is. It comes again when its images are there.
+    /// What a program is. It comes again when its images were looked for.
     Program {
         path: PathBuf,
         listed: Box<Listed>,
         is_added: bool,
+        is_searched: bool,
     },
     /// Some icons are ready.
     Icons,
@@ -111,26 +137,66 @@ fn find(places: &Places, added: &[PathBuf]) -> Vec<Listed> {
             put(&mut all, listed);
         }
     }
+    separate(&mut all);
     all
 }
 
-/// The place of the game that a program belongs to.
+/// Programs that share a folder are followed each by its own file, as the folder can be closed by
+/// force.
+fn separate(all: &mut [Listed]) {
+    let programs: Vec<PathBuf> = all.iter().filter_map(Listed::program).cloned().collect();
+    for listed in all.iter_mut().filter(|it| !it.owns_folder) {
+        let Some(own) = listed.program().cloned() else {
+            continue;
+        };
+        let is_other = |it: &&PathBuf| **it != own && is_inside(&listed.game.folder, it);
+        if programs.iter().any(|it| is_other(&it)) {
+            listed.game.folder = own;
+        }
+    }
+}
+
+/// The place of the game that a program belongs to, or of the program itself.
 fn owner(all: &[Listed], program: &Path) -> Option<usize> {
-    all.iter()
-        .position(|listed| is_inside(&listed.game.folder, program))
+    all.iter().position(|listed| {
+        let is_same = listed.program().is_some_and(|it| is_inside(it, program));
+        is_same || (listed.owns_folder && is_inside(&listed.game.folder, program))
+    })
 }
 
 /// A program chosen by hand. In the folder of a game it is that game, which it opens from now on.
 fn recognize(program: &Path, all: &[Listed]) -> Option<Listed> {
     let Some(index) = owner(all, program) else {
-        return programs::game(program, None).map(|found| Listed::new(found, true));
+        return programs::game(program, None).map(|found| Listed {
+            owns_folder: false,
+            is_by_hand: true,
+            ..Listed::new(found, true)
+        });
     };
     let mut listed = all[index].clone();
-    listed.is_game = true;
+    (listed.is_game, listed.is_by_hand) = (true, true);
     if let Launch::Program(launch) = &mut listed.game.launch {
         *launch = program.to_owned();
     }
     Some(listed)
+}
+
+/// Keeps a program that the user added. The last one of a game is the one that it opens.
+fn keep(settings: &mut Settings, id: &str, path: &Path) {
+    settings.chosen.insert(id.to_owned(), true);
+    settings.is_set_up = true;
+    settings.added.retain(|it| it != path);
+    settings.added.push(path.to_owned());
+}
+
+/// Where the games are. The other programs of the user are not games, such as a browser.
+fn game_folders(all: &[Listed], settings: &Settings, current: Option<&str>) -> Vec<PathBuf> {
+    let is_game = |it: &&Listed| {
+        let is_current = Some(it.game.id.as_str()) == current;
+        it.is_game || is_current || settings.shows(&it.game.id, it.follows_steam())
+    };
+    let games = all.iter().filter(is_game);
+    games.map(|it| real_path(&it.game.folder)).collect()
 }
 
 /// Adds it, or replaces the one with the same id.
@@ -165,7 +231,7 @@ fn shown<'a>(all: &'a [Listed], settings: &Settings, current: Option<&str>) -> V
     let is_current = |listed: &Listed| Some(listed.game.id.as_str()) == current;
     let mut shown: Vec<&Listed> = all
         .iter()
-        .filter(|it| is_current(it) || settings.shows(&it.game.id, it.is_from_steam()))
+        .filter(|it| is_current(it) || settings.shows(&it.game.id, it.follows_steam()))
         .collect();
     shown.sort_by_cached_key(|it| {
         let is_first = settings.sort == Sort::LastPlayed && is_current(it);
@@ -180,12 +246,9 @@ impl Launcher {
         listed.map(|it| it.game.clone())
     }
 
-    /// Where the games are. The other programs of the user are not games, such as a browser.
     pub(super) fn game_folders(&self) -> Vec<PathBuf> {
-        let is_game =
-            |it: &&Listed| it.is_game || self.tv.settings.shows(&it.game.id, it.is_from_steam());
-        let games = self.all.iter().filter(is_game);
-        games.map(|it| real_path(&it.game.folder)).collect()
+        let current = self.current.as_ref().map(|game| game.id.as_str());
+        game_folders(&self.all, &self.tv.settings, current)
     }
 
     /// Looks for games again. The result comes later.
@@ -216,25 +279,24 @@ impl Launcher {
                 path,
                 listed,
                 is_added: false,
+                is_searched,
             } => {
                 let card = self.card(&listed);
-                self.send(&ToUi::Recognized { path, card });
+                self.send(&ToUi::Recognized {
+                    path,
+                    card,
+                    is_searched,
+                });
             }
             Brought::Program { path, listed, .. } => {
                 let id = listed.game.id.clone();
-                self.log(format!("added {id}"));
-                let is_program = !listed.is_from_steam();
-                self.change(move |settings| {
-                    settings.chosen.insert(id.clone(), true);
-                    settings.is_set_up = true;
-                    if is_program && !settings.added.contains(&path) {
-                        settings.added.push(path.clone());
-                    }
-                });
+                self.log(format!("added {}", log_name(&id)));
+                self.change(|settings| keep(settings, &id, &path));
                 put(&mut self.all, (*listed).clone());
+                separate(&mut self.all);
                 self.send_games();
                 let card = self.card(&listed);
-                self.send(&ToUi::Added(card));
+                self.send(&ToUi::Added { path, card });
                 // One that is on its way may not know of it.
                 self.find_games(false);
             }
@@ -253,12 +315,12 @@ impl Launcher {
             self.played.apply(&mut listed.game);
         }
         let settings = &self.tv.settings;
-        let is_off = |it: &&Listed| it.is_from_steam() && !settings.steam;
+        let is_off = |it: &&Listed| it.follows_steam() && !settings.steam;
         let mut found: Vec<&Listed> = self.all.iter().filter(|it| !is_off(it)).collect();
         found.sort_by_cached_key(|it| steam::order(&it.game, Sort::LastPlayed));
         let found = found.into_iter().map(|it| Found {
             card: self.card(it),
-            is_shown: settings.shows(&it.game.id, it.is_from_steam()),
+            is_shown: settings.shows(&it.game.id, it.follows_steam()),
             is_new: it.is_new,
         });
         let found = found.collect();
@@ -296,7 +358,7 @@ impl Launcher {
         let settings = &self.tv.settings;
         let mut wanted = self.all.clone();
         for listed in &mut wanted {
-            listed.is_game |= settings.shows(&listed.game.id, listed.is_from_steam());
+            listed.is_game |= settings.shows(&listed.game.id, listed.follows_steam());
         }
         let _ = self.art.send(wanted);
     }
@@ -372,13 +434,34 @@ fn make_icon(library: &Library, listed: &Listed) -> bool {
         && icons::save(program, &file).is_ok()
 }
 
-/// Starts the thread that finds out what a program is. It has its own library, as the other one may
-/// be busy for long.
-pub(super) fn start_programs(library: Library, sender: Sender<Event>) -> Sender<Program> {
+/// Starts the threads that find out what a program is and that look for its images. The store takes
+/// long, and what the user adds does not wait for it. Each has its own library.
+pub(super) fn start_programs(
+    [library, searcher]: [Library; 2],
+    sender: Sender<Event>,
+) -> Sender<Program> {
     let (programs, received) = channel();
+    let (searches, wanted) = channel::<(PathBuf, Listed)>();
+    let answers = sender.clone();
+    thread::spawn(move || {
+        while let Ok(first) = wanted.recv() {
+            // The user already left the others behind.
+            let (path, listed) = wanted.try_iter().last().unwrap_or(first);
+            searcher.prepare(&listed.game, &listed.names);
+            let _ = answers.send(Event::Brought(Brought::Program {
+                path,
+                listed: Box::new(listed),
+                is_added: false,
+                is_searched: true,
+            }));
+        }
+    });
     thread::spawn(move || {
         while let Ok(program) = received.recv() {
-            look_into(&library, latest(program, &received), &sender);
+            let program = latest(program, &received);
+            if let Some(search) = look_into(&library, program, &sender) {
+                let _ = searches.send(search);
+            }
         }
     });
     programs
@@ -395,23 +478,28 @@ fn latest(first: Program, received: &Receiver<Program>) -> Program {
     program
 }
 
-fn look_into(library: &Library, program: Program, sender: &Sender<Event>) {
-    let Some(listed) = recognize(&program.path, &program.all) else {
-        return;
-    };
+/// Tells what a program is, and returns it if its images are still to be looked for. The ones of
+/// what was added come with those of the others.
+fn look_into(
+    library: &Library,
+    program: Program,
+    sender: &Sender<Event>,
+) -> Option<(PathBuf, Listed)> {
+    let Program {
+        path,
+        is_added,
+        all,
+    } = program;
+    let listed = recognize(&path, &all)?;
     make_icon(library, &listed);
-    let tell = |is_added| {
-        let _ = sender.send(Event::Brought(Brought::Program {
-            path: program.path.clone(),
-            listed: Box::new(listed.clone()),
-            is_added,
-        }));
-    };
-    tell(program.is_added);
-    if !program.is_added && library.is_due(&listed.game) {
-        library.prepare(&listed.game, &listed.names);
-        tell(false);
-    }
+    let is_due = library.is_due(&listed.game);
+    let _ = sender.send(Event::Brought(Brought::Program {
+        path: path.clone(),
+        listed: Box::new(listed.clone()),
+        is_added,
+        is_searched: !is_due,
+    }));
+    (!is_added && is_due && listed.may_search()).then_some((path, listed))
 }
 #[cfg(test)]
 mod tests {
@@ -478,7 +566,7 @@ mod tests {
         let mut second = [steam("a"), program("b")];
         assert_eq!(mark(&mut second, Some(&first), false), 0);
         assert!(second[1].is_new && !second[0].is_new);
-        assert!(!Settings::default().shows("b", second[1].is_from_steam()));
+        assert!(!Settings::default().shows("b", second[1].follows_steam()));
         let mut third = second.clone();
         assert_eq!(mark(&mut third, Some(&second), true), 1);
         assert!(third[1].is_new);
@@ -504,5 +592,98 @@ mod tests {
         let alone = recognize(Path::new(r"D:\Other\c.exe"), &all).unwrap();
         put(&mut all, alone);
         assert_eq!(all.len(), 3);
+    }
+
+    /// Adds a program by hand to what is known.
+    fn add(all: &mut Vec<Listed>, program: &str) -> String {
+        let listed = recognize(Path::new(program), all).unwrap();
+        let id = listed.game.id.clone();
+        put(all, listed);
+        separate(all);
+        id
+    }
+
+    #[test]
+    fn programs_that_share_a_folder_are_followed_alone() {
+        let mut all = vec![program("b")];
+        let doom = add(&mut all, r"D:\Retro\Doom\doom.exe");
+        assert_eq!(all[1].game.folder, Path::new(r"D:\Retro\Doom"));
+        let quake = add(&mut all, r"D:\Retro\Doom\quake.exe");
+        assert_ne!(doom, quake);
+        let opens = |listed: &Listed| match &listed.game.launch {
+            Launch::Program(program) => program.clone(),
+            Launch::Steam(_) => unreachable!(),
+        };
+        assert_eq!(all.len(), 3);
+        assert_eq!(opens(&all[1]), Path::new(r"D:\Retro\Doom\doom.exe"));
+        assert_eq!(all[1].game.folder, opens(&all[1]));
+        assert_eq!(all[2].game.folder, Path::new(r"D:\Retro\Doom\quake.exe"));
+        // The folder of a place for games stays whole.
+        assert_eq!(all[0].game.folder, Path::new(r"D:\Games\b"));
+    }
+
+    #[test]
+    fn a_folder_with_the_program_of_another_is_not_of_one() {
+        let mut all = Vec::new();
+        add(&mut all, r"D:\Retro\Doom\doom.exe");
+        add(&mut all, r"D:\Retro\Doom\tools\quake.exe");
+        assert_eq!(all[0].game.folder, Path::new(r"D:\Retro\Doom\doom.exe"));
+        assert_eq!(all[1].game.folder, Path::new(r"D:\Retro\Doom\tools"));
+    }
+
+    #[test]
+    fn the_last_program_added_is_the_one_that_opens() {
+        let mut settings = Settings::default();
+        let [first, second] = [r"D:\Games\b\1.exe", r"D:\Games\b\2.exe"].map(Path::new);
+        for path in [first, second, first] {
+            keep(&mut settings, "b", path);
+        }
+        assert_eq!(settings.added, [second, first]);
+        assert_eq!(settings.chosen.get("b"), Some(&true));
+    }
+
+    #[test]
+    fn a_steam_game_added_by_hand_is_there_without_steam() {
+        let mut all = vec![steam("a"), steam("b")];
+        assert_eq!(add(&mut all, r"D:\Games\a\a.exe"), "a");
+        let mut settings = Settings {
+            steam: false,
+            ..Settings::default()
+        };
+        keep(&mut settings, "a", Path::new(r"D:\Games\a\a.exe"));
+        assert_eq!(ids(&shown(&all, &settings, None)), ["a"]);
+        // It can still be taken out.
+        settings.chosen.insert("a".into(), false);
+        assert!(shown(&all, &settings, None).is_empty());
+    }
+
+    #[test]
+    fn the_running_game_is_always_a_game() {
+        let mut all = [program("a"), program("b")];
+        all.iter_mut().for_each(|it| it.is_game = false);
+        let settings = Settings::default();
+        assert!(game_folders(&all, &settings, None).is_empty());
+        let folders = game_folders(&all, &settings, Some("b"));
+        assert_eq!(folders, [Path::new(r"D:\Games\b")]);
+    }
+
+    #[test]
+    fn only_looking_at_a_program_keeps_its_name_here() {
+        let data = std::env::temp_dir().join(format!("tv-look-{}", std::process::id()));
+        let library = Library::new(data, None, Box::new(crate::store::Offline));
+        let (sender, brought) = channel();
+        let look = |path: &str, is_added| {
+            let program = Program {
+                path: path.into(),
+                is_added,
+                all: vec![program("b")],
+            };
+            look_into(&library, program, &sender).is_some()
+        };
+        assert!(!look(r"D:\Other\private.exe", false));
+        assert!(!look(r"D:\Other\private.exe", true));
+        assert!(look(r"D:\Games\b\game.exe", false));
+        // The answer comes before any search.
+        assert_eq!(brought.try_iter().count(), 3);
     }
 }

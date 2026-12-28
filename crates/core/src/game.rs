@@ -159,13 +159,17 @@ pub enum ToUi {
         path: Option<PathBuf>,
         entries: Vec<Entry>,
     },
-    /// What a program is.
+    /// What a program is, and whether its images were already looked for in the store.
     Recognized {
         path: PathBuf,
         card: Card,
+        is_searched: bool,
     },
     /// The program that was asked for is a game of the launcher now.
-    Added(Card),
+    Added {
+        path: PathBuf,
+        card: Card,
+    },
     /// Asks the interface to put this window in front, which only the program in front may do.
     Front(isize),
     /// The user tapped the Xbox button, or held Menu and View, with the interface in front.
@@ -257,8 +261,12 @@ mod tests {
             ToUi::Recognized {
                 path: path.clone(),
                 card: card.clone(),
+                is_searched: true,
             },
-            ToUi::Added(card),
+            ToUi::Added {
+                path: path.clone(),
+                card,
+            },
             ToUi::Searched(2),
             ToUi::Settings(Box::default()),
             ToUi::Connected(vec!["TV".into()]),
