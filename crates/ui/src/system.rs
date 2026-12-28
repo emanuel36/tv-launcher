@@ -11,7 +11,9 @@ use windows::Win32::Globalization::{
 use windows::Win32::System::Time::{
     FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
 };
-use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+};
 use windows::core::{PCWSTR, PWSTR};
 
 /// Seconds between the start of the clock of Windows, in 1601, and that of Unix.
@@ -85,7 +87,14 @@ pub fn language() -> Language {
 
 /// Puts another window in front. Windows only allows it while the interface is in front.
 pub fn give_front(window: isize) {
-    let _ = unsafe { SetForegroundWindow(HWND(window as *mut c_void)) };
+    let window = HWND(window as *mut c_void);
+    unsafe {
+        // Many games minimize when they lose the front, and it alone does not bring them back.
+        if IsIconic(window).as_bool() {
+            let _ = ShowWindowAsync(window, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(window);
+    }
 }
 
 #[cfg(test)]

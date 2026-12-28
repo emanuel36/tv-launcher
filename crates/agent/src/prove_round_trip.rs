@@ -16,7 +16,7 @@ use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_ESCAPE, VK_RETURN,
+    VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_RETURN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, SW_MINIMIZE, ShowWindowAsync, WM_CLOSE,
@@ -30,6 +30,8 @@ use crate::system;
 /// Where the game of the fake Steam is, from its folder.
 pub const STEAM_GAME: &str = r"steamapps\common\Fake Steam Game";
 const FOLDER_GAME: &str = "Fake Folder Game";
+/// While this file is next to the fake Steam, it asks something instead of opening the game, once.
+pub const QUESTION: &str = "question.txt";
 
 const NO_WINDOW: u32 = 0x0800_0000;
 const POLL: Duration = Duration::from_millis(20);
@@ -38,6 +40,8 @@ const START: Duration = Duration::from_secs(15);
 const GAME_IN_FRONT: Duration = Duration::from_secs(10);
 const GAME_CLOSES: Duration = Duration::from_secs(20);
 const BACK: Duration = Duration::from_secs(7);
+/// The message shows 60 s after the key.
+const MESSAGE: Duration = Duration::from_secs(63);
 const BACK_AFTER_CRASH: Duration = Duration::from_secs(10);
 /// The same for a real game, which is left alone for a while. The limit to reach the front leaves
 /// time to see the message that the launcher shows after 60 s.
@@ -59,6 +63,10 @@ pub enum Case {
     Minimized,
     /// The interface is ended during the game.
     Crash,
+    /// Steam asks something instead of opening the game, and the user tries again from the message.
+    Timeout,
+    /// The game is minimized, and the user goes back to it.
+    Resume,
 }
 
 impl Case {
@@ -69,6 +77,8 @@ impl Case {
             "slow" => Some(Self::Slow),
             "minimized" => Some(Self::Minimized),
             "crash" => Some(Self::Crash),
+            "timeout" => Some(Self::Timeout),
+            "resume" => Some(Self::Resume),
             _ => None,
         }
     }
@@ -138,7 +148,8 @@ impl Stage {
         fs::copy(&fake, steam.join("steam.exe"))?;
         let args = match case {
             Case::Slow => "--game --small 3 --seconds 4",
-            Case::Steam | Case::Folder | Case::Minimized | Case::Crash => "--game --seconds 4",
+            Case::Resume => "--game --seconds 8",
+            _ => "--game --seconds 4",
         };
         for game in [&folder_game, &steam.join(STEAM_GAME)] {
             fs::copy(&fake, game.join(FILE_NAME))?;
@@ -218,20 +229,27 @@ impl Stage {
             // Time to list the games and to draw.
             sleep(Duration::from_secs(1));
             let before = self.played();
+            if self.case == Case::Timeout {
+                fs::write(self.programs.with_file_name("steam").join(QUESTION), "")?;
+            }
             self.press(VK_RETURN, ui)?;
             let pressed = Instant::now();
             if self.case == Case::Slow {
                 sleep(Duration::from_millis(300));
                 self.press(VK_ESCAPE, ui)?;
             }
-            let reached = self.wait_until(GAME_IN_FRONT, |stage| stage.is_game_in_front())?;
+            if self.case == Case::Timeout {
+                self.try_again(ui)?;
+            }
+            let mut reached = self.wait_until(GAME_IN_FRONT, |stage| stage.is_game_in_front())?;
             let opening = pressed.elapsed().as_millis();
             if reached {
                 sleep(Duration::from_secs(1));
                 match self.case {
                     Case::Minimized => minimize(main_window(&[ui]).ok_or("no interface")?),
                     Case::Crash => end(ui)?,
-                    Case::Steam | Case::Folder | Case::Slow => {}
+                    Case::Resume => reached = self.resume(ui)?,
+                    Case::Steam | Case::Folder | Case::Slow | Case::Timeout => {}
                 }
             }
             if !self.wait_until(GAME_CLOSES, |stage| Ok(stage.game_pids()?.is_empty()))? {
@@ -260,6 +278,33 @@ impl Stage {
             ))?;
         }
         self.log(&format!("RESULT {ok}/{runs}"))
+    }
+
+    /// Waits for the message over the window of Steam, and chooses to try again.
+    fn try_again(&mut self, ui: u32) -> Outcome<()> {
+        let is_front = |ui| process_of(foreground()) == ui;
+        if !self.wait_until(GAME_IN_FRONT, |_| Ok(!is_front(ui)))? {
+            return Err("the window of Steam did not take the front".into());
+        }
+        self.log("the window of Steam is in front")?;
+        if !self.wait_until(MESSAGE, |_| Ok(is_front(ui)))? {
+            return Err("the message did not come to the front".into());
+        }
+        self.log("the message is in front")?;
+        sleep(Duration::from_millis(500));
+        self.press(VK_DOWN, ui)?;
+        self.press(VK_RETURN, ui)
+    }
+
+    /// Minimizes the game, as many do when they lose the front, and goes back to it.
+    fn resume(&mut self, ui: u32) -> Outcome<bool> {
+        minimize(foreground());
+        if !self.wait_until(BACK, |_| Ok(process_of(foreground()) == ui))? {
+            return Err("the interface is not behind the game".into());
+        }
+        sleep(Duration::from_millis(500));
+        self.press(VK_RETURN, ui)?;
+        self.wait_until(BACK, |stage| stage.is_game_in_front())
     }
 
     /// Opens the real game, leaves it alone and closes it.

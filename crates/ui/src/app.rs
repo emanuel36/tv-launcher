@@ -150,6 +150,8 @@ impl App {
                 self.selected.take_if(|(selected, ..)| selected == id);
             }
             ToUi::Ended(_) => self.wait_for_rest(),
+            // The first games: whoever just arrived needs the hints the most.
+            ToUi::Games(_) if !self.resting && !self.rest.running() => self.wait_for_rest(),
             _ => {}
         }
         let old: Vec<String> = self.ids();

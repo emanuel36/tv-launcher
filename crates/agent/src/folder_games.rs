@@ -1,5 +1,6 @@
 //! Finds games without a store, in the folders where people keep them.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -50,7 +51,7 @@ pub fn roots() -> Vec<PathBuf> {
 
 /// The games in these folders, one for each subfolder with a program.
 pub fn installed(roots: &[PathBuf]) -> Vec<FolderGame> {
-    roots
+    let mut games: Vec<FolderGame> = roots
         .iter()
         .filter_map(|root| fs::read_dir(root).ok())
         .flat_map(|folders| folders.flatten())
@@ -58,7 +59,18 @@ pub fn installed(roots: &[PathBuf]) -> Vec<FolderGame> {
         // Not the type of the entry, which for a junction is not a folder.
         .filter(|folder| folder.is_dir() && !folder.join("steamapps").is_dir())
         .filter_map(|folder| game(&folder))
-        .collect()
+        .collect();
+    let mut ids = HashSet::new();
+    for FolderGame { game, .. } in &mut games {
+        // `Foo 2` and `Foo-2`, or the same name in two places.
+        let id = game.id.clone();
+        let mut number = 2;
+        while !ids.insert(game.id.clone()) {
+            game.id = format!("{id}-{number}");
+            number += 1;
+        }
+    }
+    games
 }
 
 fn game(folder: &Path) -> Option<FolderGame> {
@@ -204,6 +216,18 @@ mod tests {
             (r"SteamLibrary\steamapps\common\x\x.exe", 5),
         ];
         assert!(games_in("none", &files).is_empty());
+    }
+
+    #[test]
+    fn games_with_similar_folders_have_their_own_ids() {
+        let files = [
+            (r"Foo 2\a.exe", 5),
+            (r"Foo-2\b.exe", 5),
+            (r"Foo_2\c.exe", 5),
+        ];
+        let games = games_in("similar", &files);
+        let ids: std::collections::BTreeSet<_> = games.iter().map(|game| &game.game.id).collect();
+        assert_eq!(ids.len(), 3, "{ids:?}");
     }
 
     #[test]

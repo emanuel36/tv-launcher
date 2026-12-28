@@ -1,5 +1,6 @@
 //! Brings a window to the front, which Windows only allows in some cases.
 
+use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -12,10 +13,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+    EnumWindows, GetForegroundWindow, GetWindowPlacement, GetWindowRect, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+    WINDOWPLACEMENT,
 };
 use windows::core::BOOL;
+
+use crate::processes::may_be_inside;
 
 /// How long Windows has to obey before the next method is tried.
 const PATIENCE: Duration = Duration::from_millis(300);
@@ -45,8 +49,9 @@ pub fn plan(front_is_game: bool, game_running: bool) -> Vec<Method> {
 }
 
 /// Brings `target` to the front and returns the method that worked, or `None`. `game_pids` are
-/// the processes of the running game, empty if there is none.
-pub fn bring_to_front(target: HWND, game_pids: &[u32]) -> Option<Method> {
+/// the processes of the running game, empty if there is none. A program inside one of the `games`
+/// folders never gets a key, even if it is not the game that the launcher follows.
+pub fn bring_to_front(target: HWND, game_pids: &[u32], games: &[PathBuf]) -> Option<Method> {
     let front = foreground();
     if front == target {
         return Some(Method::Plain);
@@ -64,7 +69,12 @@ pub fn bring_to_front(target: HWND, game_pids: &[u32]) -> Option<Method> {
                     let _ = unsafe { ShowWindowAsync(front, SW_MINIMIZE) };
                     wait_until(|| foreground() != front);
                 }
-                Method::HarmlessKey => press_harmless_key(),
+                Method::HarmlessKey => {
+                    if may_be_inside(process_of(foreground()), games) {
+                        return false;
+                    }
+                    press_harmless_key();
+                }
             }
             let _ = unsafe { SetForegroundWindow(target) };
             wait_until(|| foreground() == target)
@@ -104,27 +114,37 @@ unsafe extern "system" fn collect(window: HWND, windows: LPARAM) -> BOOL {
 /// Width and height of a window and of the screen where it is.
 pub fn size_on_screen(window: HWND) -> ((i32, i32), (i32, i32)) {
     let size = |rect: RECT| (rect.right - rect.left, rect.bottom - rect.top);
-    let mut rect = RECT::default();
     let mut screen = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
     unsafe {
-        // A window that closed meanwhile has no size.
-        let _ = GetWindowRect(window, &mut rect);
         let _ = GetMonitorInfoW(
             MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY),
             &mut screen,
         );
     }
-    (size(rect), size(screen.rcMonitor))
+    (size(rect_of(window)), size(screen.rcMonitor))
+}
+
+/// Where a window is, or where it goes back to if it is minimized. Empty if it closed meanwhile.
+fn rect_of(window: HWND) -> RECT {
+    let mut rect = RECT::default();
+    let mut placement = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        if IsIconic(window).as_bool() && GetWindowPlacement(window, &mut placement).is_ok() {
+            return placement.rcNormalPosition;
+        }
+        let _ = GetWindowRect(window, &mut rect);
+    }
+    rect
 }
 
 fn area(window: HWND) -> i64 {
-    let mut rect = RECT::default();
-    if unsafe { GetWindowRect(window, &mut rect) }.is_err() {
-        return 0;
-    }
+    let rect = rect_of(window);
     i64::from(rect.right - rect.left) * i64::from(rect.bottom - rect.top)
 }
 

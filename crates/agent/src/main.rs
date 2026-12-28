@@ -12,7 +12,7 @@ tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--only <id>] [
 [--log <file>]
 tv-agent list [--art]
 tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>
-tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash> --runs <n> --log <file>
+tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash|timeout|resume> --runs <n> --log <file>
 tv-agent prove-round-trip --case real --game steam-<id> --log <file>";
 
 fn main() -> Result<(), Box<dyn Error>> {

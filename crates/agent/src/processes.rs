@@ -68,6 +68,12 @@ pub fn pids_in_folder(folder: &Path) -> Result<Vec<u32>> {
     }
 }
 
+/// Whether a process runs from one of these folders. If Windows does not tell, it may.
+pub fn may_be_inside(pid: u32, folders: &[PathBuf]) -> bool {
+    pid != 0
+        && program_path(pid).is_none_or(|exe| folders.iter().any(|folder| is_inside(folder, &exe)))
+}
+
 /// File name of the program of a process, if Windows allows reading it.
 pub fn program_name(pid: u32) -> Option<String> {
     let path = program_path(pid)?;

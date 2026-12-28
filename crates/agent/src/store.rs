@@ -62,6 +62,8 @@ impl Default for Online {
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(TIMEOUT))
             .https_only(true)
+            // Only the servers above are ever asked.
+            .max_redirects(0)
             .tls_config(tls)
             .build();
         Self(config.into())

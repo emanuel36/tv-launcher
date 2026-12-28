@@ -105,6 +105,18 @@ impl Session {
         }
     }
 
+    /// Windows finished opening the game, which may have waited for an answer of the user.
+    pub fn opened(&mut self, now: Duration) {
+        if let State::Waiting {
+            since,
+            timed_out: false,
+            ..
+        } = &mut self.state
+        {
+            *since = now;
+        }
+    }
+
     /// The game could not even be asked for, so there is nothing to wait for.
     pub fn give_up(&mut self) {
         if let State::Waiting { timed_out, .. } = &mut self.state {
@@ -258,6 +270,18 @@ mod tests {
         let mut session = running();
         session.give_up();
         assert_eq!(session.status(), Status::Running("a".into()));
+    }
+
+    #[test]
+    fn the_time_to_appear_counts_from_when_windows_opened_it() {
+        let mut session = opening();
+        session.opened(s(50));
+        assert_eq!(session.update(s(109), false, Window::None), None);
+        let late = session.update(s(110), false, Window::None);
+        assert_eq!(late, Some(Change::TimedOut));
+        // Too late to take the message back.
+        session.opened(s(111));
+        assert_eq!(session.status(), Status::TimedOut("a".into()));
     }
 
     #[test]

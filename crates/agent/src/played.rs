@@ -23,11 +23,15 @@ pub struct Played {
 }
 
 impl Played {
-    /// Reads the file, or starts empty if it is missing or broken.
+    /// Reads the file, or starts empty if it is missing. A broken one is kept with another name.
     pub fn load(file: &Path) -> Self {
-        let entries = fs::read(file)
-            .ok()
-            .and_then(|text| serde_json::from_slice(&text).ok());
+        let entries = fs::read(file).ok().and_then(|text| {
+            let entries = serde_json::from_slice(&text).ok();
+            if entries.is_none() {
+                let _ = fs::rename(file, file.with_extension("broken"));
+            }
+            entries
+        });
         Self {
             file: file.to_owned(),
             entries: entries.unwrap_or_default(),
@@ -83,7 +87,7 @@ mod tests {
         let played = Played::load(&file);
         std::fs::write(&file, "{ broken").unwrap();
         let broken = Played::load(&file);
-        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_file(file.with_extension("broken")).unwrap();
 
         let mut games = [game(Launch::Program("g.exe".into()), None)];
         played.apply(&mut games);
@@ -98,5 +102,18 @@ mod tests {
 
         broken.apply(&mut games);
         assert_eq!(games[0].last_played, Some(300));
+    }
+
+    #[test]
+    fn a_broken_file_is_kept_aside() {
+        let folder = std::env::temp_dir().join(format!("tv-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("played.json");
+        std::fs::write(&file, "{ broken").unwrap();
+        let mut played = Played::load(&file);
+        played.add("g", 60, 5).unwrap();
+        let aside = std::fs::read_to_string(folder.join("played.broken"));
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(aside.unwrap(), "{ broken");
     }
 }

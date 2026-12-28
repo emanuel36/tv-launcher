@@ -108,7 +108,7 @@ pub enum FromUi {
 
 /// Writes a message as a single line, with its line break.
 pub fn to_line(message: &impl Serialize) -> String {
-    // These types have no maps or custom code, the only ways for this to fail.
+    // The only way for this to fail is a path that is not valid Unicode, and art has none.
     let mut line = serde_json::to_string(message).expect("messages can be written");
     line.push('\n');
     line

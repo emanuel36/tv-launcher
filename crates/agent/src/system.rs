@@ -3,9 +3,14 @@
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HANDLE};
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows::Win32::UI::Shell::{
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -41,17 +46,27 @@ pub fn only_copy() -> Option<HANDLE> {
     (unsafe { GetLastError() } != ERROR_ALREADY_EXISTS).then_some(mutex)
 }
 
-/// Opens a program in its own folder, as a double click does. Windows may ask for permission.
+/// Opens a program in its own folder, as a double click does. Windows may ask for permission, and
+/// this only returns after the answer, so it needs a thread of its own.
 pub fn open_program(program: &Path) -> Result<()> {
     let file = HSTRING::from(program);
     let folder = HSTRING::from(program.parent().unwrap_or(Path::new("")));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOASYNC,
+        // Without windows of errors, as the launcher has its own message.
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
         lpFile: PCWSTR(file.as_ptr()),
         lpDirectory: PCWSTR(folder.as_ptr()),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    unsafe { ShellExecuteExW(&mut info) }
+    unsafe {
+        // Some extensions of Windows need it. If it fails, most programs still open.
+        let ready = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let opened = ShellExecuteExW(&mut info);
+        if ready.is_ok() {
+            CoUninitialize();
+        }
+        opened
+    }
 }

@@ -6,7 +6,8 @@
 //! `tv-agent prove-round-trip` uses it as the games and as Steam. Real games get no arguments, so
 //! without them it reads `args.txt`, next to it.
 //!
-//! - `steam://rungameid/<id>`: acts as Steam, which takes a second to open the game.
+//! - `steam://rungameid/<id>`: acts as Steam, which takes a second to open the game, or to ask
+//!   something in a window of its own if there is a `question.txt` next to it.
 //! - `--game --small <n> --seconds <n>`: a small window first, then the game in another process.
 //! - `--launcher --game-seconds <n> [--respawn] [--cover]`: opens a game on each click.
 //! - `--game --seconds <n> [--respawn]`: closes by itself. With `--respawn`, a copy starts first.
@@ -20,7 +21,7 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use tv_agent::prove_return::FILE_NAME;
-use tv_agent::prove_round_trip::STEAM_GAME;
+use tv_agent::prove_round_trip::{QUESTION, STEAM_GAME};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_SINGLELINE,
@@ -65,8 +66,14 @@ fn main() -> windows::core::Result<()> {
     let mut args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg.starts_with("steam://rungameid/")) {
         sleep(Duration::from_secs(1));
-        let _ = Command::new(own_folder().join(STEAM_GAME).join(FILE_NAME)).spawn();
-        return Ok(());
+        if std::fs::remove_file(own_folder().join(QUESTION)).is_err() {
+            let _ = Command::new(own_folder().join(STEAM_GAME).join(FILE_NAME)).spawn();
+            return Ok(());
+        }
+        // Longer than the launcher waits before its message.
+        args = ["steam", "--question", "--seconds", "75"]
+            .map(str::to_owned)
+            .into();
     }
     if args.len() == 1 {
         let saved = std::fs::read_to_string(own_folder().join("args.txt")).unwrap_or_default();
@@ -79,7 +86,7 @@ fn main() -> windows::core::Result<()> {
     };
     let (role, color) = if has("--game") {
         (Role::Game, 0x0020_1060)
-    } else if has("--plain") {
+    } else if has("--plain") || has("--question") {
         (Role::Plain, 0x0050_5050)
     } else {
         (Role::Launcher, 0x0040_2010)
@@ -141,6 +148,9 @@ fn main() -> windows::core::Result<()> {
                     let before_closing = seconds.saturating_sub(1).max(1) * 1000;
                     SetTimer(Some(window), COPY_TIMER, before_closing, None);
                 }
+            }
+            Role::Plain if has("--question") => {
+                SetTimer(Some(window), CLOSE_TIMER, seconds * 1000, None);
             }
             // Long enough to reach the front, from where it may open the game.
             Role::Plain => {
