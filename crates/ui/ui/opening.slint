@@ -1,0 +1,88 @@
+// The art of a game while it opens. It grows from the place of the selected cover.
+
+export component Opening inherits Rectangle {
+    in property <bool> open;
+    // Moves the bar. Off while the game runs, so that nothing is drawn behind it.
+    in property <bool> busy;
+    in property <image> art;
+    in property <color> tone;
+    in property <string> name;
+
+    property <length> u: root.width / 100;
+    // The darker part behind the name.
+    property <length> shade-width: 46 * root.u;
+    property <length> shade-height: 20 * root.u;
+    property <length> shade-x: root.width * 0.5;
+    property <length> shade-y: root.height * 0.66;
+    // From 0, the size of the cover, to 1, the whole window.
+    in property <float> grown;
+    property <float> left: 1 - root.grown;
+    // Goes from 0 to 1 and back in 2.4 s.
+    property <float> bar: root.busy && root.open
+        ? (1 - cos(mod(animation-tick(), 2.4s) / 2.4s * 360deg)) / 2 : 0;
+
+    window := Rectangle {
+        visible: root.open;
+        x: root.width * 38.5% * root.left;
+        y: root.height * 13.5% * root.left;
+        width: root.width * (1 - 0.77 * root.left);
+        height: root.height * (1 - 0.38 * root.left);
+        border-radius: 0.9 * root.u * root.left;
+        clip: true;
+        background: #07080b;
+
+        Rectangle {
+            x: -window.x;
+            y: -window.y;
+            width: root.width;
+            height: root.height;
+            background: @linear-gradient(160deg, root.tone, #07080b);
+
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.art;
+                image-fit: cover;
+            }
+
+            Rectangle {
+                background: @linear-gradient(0deg, #07080be0, #07080b38 65%, #07080b38);
+            }
+
+            Rectangle {
+                background: @radial-gradient(
+                    ellipse root.shade-width root.shade-height at root.shade-x root.shade-y,
+                    #07080ba8, #07080b00);
+            }
+
+            Text {
+                x: 5 * root.u;
+                y: 34 * root.u;
+                width: 90 * root.u;
+                horizontal-alignment: center;
+                text: root.name;
+                color: white;
+                font-size: 4.6 * root.u;
+                font-weight: 700;
+                letter-spacing: -0.138 * root.u;
+                overflow: elide;
+            }
+
+            if root.busy: Rectangle {
+                x: 42 * root.u;
+                y: 42 * root.u;
+                width: 16 * root.u;
+                height: 0.35 * root.u;
+                border-radius: self.height / 2;
+                background: #ffffff2c;
+
+                Rectangle {
+                    x: 9.6 * root.u * root.bar;
+                    width: 6.4 * root.u;
+                    border-radius: self.height / 2;
+                    background: white;
+                }
+            }
+        }
+    }
+}

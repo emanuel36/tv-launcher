@@ -2,8 +2,10 @@
 
 use image::{Rgba, RgbaImage};
 
+pub mod images;
 pub mod renderer;
 pub mod screen;
+pub mod system;
 
 /// Covers for the proof and its measurement, each with its own color and a grid. Real art never
 /// goes into the repository.

@@ -1,0 +1,66 @@
+// A question with its options, over the darkened main screen.
+
+export component Menu inherits Rectangle {
+    in property <string> title;
+    in property <string> body;
+    in property <[string]> options;
+    in property <int> focused;
+
+    property <length> u: root.width / 100;
+
+    background: #07080b80;
+
+    VerticalLayout {
+        x: 28 * root.u;
+        width: 44 * root.u;
+        alignment: center;
+
+        Text {
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            text: root.title;
+            color: white;
+            font-size: 3.1 * root.u;
+            font-weight: 690;
+            letter-spacing: -0.0775 * root.u;
+        }
+
+        if root.body != "": VerticalLayout {
+            padding-top: 1 * root.u;
+            padding-left: 2 * root.u;
+            padding-right: 2 * root.u;
+
+            Text {
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                text: root.body;
+                color: #ffffffb4;
+                font-size: 1.6 * root.u;
+            }
+        }
+
+        VerticalLayout {
+            padding-top: 2.6 * root.u;
+            padding-left: 6 * root.u;
+            padding-right: 6 * root.u;
+            spacing: 0.4 * root.u;
+
+            for option[index] in root.options: Rectangle {
+                height: 4.98 * root.u;
+                border-radius: 1.3 * root.u;
+                background: index == root.focused ? white : transparent;
+
+                Text {
+                    x: 2 * root.u;
+                    width: 28 * root.u;
+                    horizontal-alignment: center;
+                    text: option;
+                    color: index == root.focused ? #0b0c0f : #ffffffd0;
+                    font-size: 1.9 * root.u;
+                    font-weight: index == root.focused ? 600 : 400;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}

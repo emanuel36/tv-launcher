@@ -1,0 +1,185 @@
+// The main screen. Lengths are in % of the window width, as in the prototype.
+
+export component Home inherits Rectangle {
+    in property <image> background-a;
+    in property <image> background-b;
+    // From 0, when only the first background is seen, to 1, when only the second one is.
+    in property <float> mix;
+    in property <color> tone;
+    in property <image> carousel;
+    in property <string> name;
+    in property <string> note;
+    // Opacity of the row and the texts. A menu only keeps the background.
+    in property <float> presence: 1;
+
+    property <length> u: root.width / 100;
+    property <length> tone-width: root.width * 0.6;
+    property <length> tone-height: root.height * 0.7;
+    property <length> tone-x: root.width * 0.5;
+    property <length> tone-y: root.height * 0.42;
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.background-a;
+        image-fit: cover;
+        opacity: 1 - root.mix;
+    }
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.background-b;
+        image-fit: cover;
+        opacity: root.mix;
+    }
+
+    Rectangle {
+        background: @radial-gradient(
+            ellipse root.tone-width root.tone-height at root.tone-x root.tone-y,
+            root.tone.with-alpha(0.55), root.tone.with-alpha(0));
+    }
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.carousel;
+        image-fit: fill;
+        opacity: root.presence;
+    }
+
+    Text {
+        x: 5 * root.u;
+        y: 44.6 * root.u;
+        width: 90 * root.u;
+        horizontal-alignment: center;
+        text: root.name;
+        color: white;
+        font-size: 2.7 * root.u;
+        font-weight: 680;
+        letter-spacing: -0.054 * root.u;
+        overflow: elide;
+        opacity: root.presence;
+    }
+
+    Text {
+        y: 48 * root.u;
+        width: 100%;
+        horizontal-alignment: center;
+        text: root.note;
+        color: #ffffffb0;
+        font-size: 1.45 * root.u;
+        opacity: root.presence;
+    }
+}
+
+component Hint inherits HorizontalLayout {
+    in property <string> key;
+    in property <string> text;
+    in property <length> u;
+
+    spacing: 0.6 * root.u;
+
+    Rectangle {
+        width: 2 * root.u;
+        height: 2 * root.u;
+        border-radius: 1 * root.u;
+        border-width: 0.13 * root.u;
+        border-color: #ffffffa0;
+
+        Text {
+            text: root.key;
+            color: white;
+            font-size: 1.1 * root.u;
+            font-weight: 700;
+        }
+    }
+
+    Text {
+        vertical-alignment: center;
+        text: root.text;
+        color: #ffffffb8;
+        font-size: 1.3 * root.u;
+    }
+}
+
+export component Hints inherits Rectangle {
+    in property <string> play;
+    in property <string> exit;
+
+    property <length> u: root.width / 100;
+
+    height: 2 * root.u;
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 2.4 * root.u;
+
+        Hint {
+            key: "A";
+            text: root.play;
+            u: root.u;
+        }
+
+        Hint {
+            key: "B";
+            text: root.exit;
+            u: root.u;
+        }
+    }
+}
+
+// The clock and the controller, over every screen but the one of a game that opens.
+export component Status inherits Rectangle {
+    in property <string> clock;
+    in property <bool> controller;
+
+    property <length> u: root.width / 100;
+    property <length> icon: root.controller ? 2.1 * root.u : 3 * root.u;
+
+    Text {
+        x: 3.4 * root.u;
+        y: 2.4 * root.u;
+        text: root.clock;
+        color: #ffffffd8;
+        font-size: 1.5 * root.u;
+        font-weight: 550;
+    }
+
+    Rectangle {
+        x: root.width - 3.4 * root.u - self.width;
+        y: 2.4 * root.u;
+        width: root.icon;
+        height: root.icon;
+
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            fill: root.controller ? #ffffffd8 : #ffffffb0;
+            commands: "M7.4 6C4.3 6 2.6 9 2 13.2c-.5 3.3.3 5.3 2 5.3 1.8 0 2.7-1.8 4-3.5h8c1.3 1.7 2.2 3.5 4 3.5 1.7 0 2.5-2 2-5.3C21.4 9 19.7 6 16.6 6c-1.2 0-1.7.7-2.6.7h-4C9.1 6.7 8.6 6 7.4 6Z";
+        }
+
+        if !root.controller: Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            stroke: #0b0c10;
+            stroke-width: self.width * 4.5 / 24;
+            commands: "M4 3.5 20.5 21";
+        }
+
+        if !root.controller: Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            stroke: #ff6961;
+            stroke-width: self.width * 2 / 24;
+            stroke-line-cap: round;
+            commands: "M4 3.5 20.5 21";
+        }
+    }
+}

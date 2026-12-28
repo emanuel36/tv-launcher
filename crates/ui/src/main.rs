@@ -1,26 +1,29 @@
 use std::cell::RefCell;
 use std::error::Error;
-use std::fmt::Write as _;
+use std::io::{BufRead as _, Write as _};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use slint::wgpu_30::WGPUConfiguration;
-use slint::{ComponentHandle, GraphicsAPI, Image, RenderingState, Timer};
-use tv_core::carousel::layout;
-use tv_core::frame_stats::FrameStats;
-use tv_core::navigation::Navigation;
-use tv_ui::renderer::CarouselRenderer;
-use tv_ui::test_covers;
+use slint::{ComponentHandle, GraphicsAPI, RenderingState, Timer};
+use tv_core::game::{Button, FromUi, ToUi, from_line, to_line};
+use tv_core::texts::Language;
+use tv_ui::images::{self, Opened};
+use tv_ui::system;
+
+use crate::app::App;
+use crate::bench::{Bench, Files};
+
+mod app;
+mod bench;
 
 slint::include_modules!();
 
-/// Longest time of a frame at 60 Hz, in milliseconds.
-const BUDGET_MS: f32 = 16.6;
-/// How long the measurement watches the screen without movement.
-const STILL: Duration = Duration::from_secs(3);
-
 struct Options {
+    language: Language,
+    /// How many games to invent for the measurement.
     games: usize,
     /// Size of the drawing, when it is not that of the window.
     size: Option<(u32, u32)>,
@@ -42,6 +45,8 @@ impl Options {
             Ok::<_, Box<dyn Error>>((width.parse()?, height.parse()?))
         });
         Ok(Self {
+            language: value("--language")
+                .map_or_else(system::language, |name| Language::from_locale(name)),
             games: value("--games").map_or(Ok(5), |games| games.parse())?,
             size: size.transpose()?,
             bench: value("--bench")
@@ -52,166 +57,168 @@ impl Options {
     }
 }
 
-/// Everything that changes while the window is open.
-struct Scene {
-    start: Instant,
-    navigation: Navigation,
-    renderer: Option<CarouselRenderer>,
-    /// The last position that was drawn.
-    drawn: Option<f32>,
-    direction: i32,
-    bench: Option<Duration>,
-    last_frame: Option<Instant>,
-    frame_ms: Vec<f32>,
-    still_frames: u32,
+/// What reaches the thread of the interface from the others.
+enum News {
+    Message(ToUi),
+    /// A press of the measurement, with the moment when it was sent.
+    Press(Button, Instant),
+    Image(Opened),
+    /// The agent is gone, or the measurement is over.
+    End,
 }
 
-impl Scene {
-    fn bench_is_over(&self) -> bool {
-        self.bench
-            .is_some_and(|duration| self.start.elapsed() >= duration)
-    }
+/// Sends news to the thread of the interface.
+#[derive(Clone)]
+struct Mailbox {
+    news: Sender<News>,
+    window: slint::Weak<MainWindow>,
+}
 
-    /// Counts the frame and, while measuring, keeps the row moving.
-    fn measure(&mut self, games: usize) {
-        if self.bench.is_none() {
-            return;
+impl Mailbox {
+    fn send(&self, news: News) {
+        if self.news.send(news).is_ok() {
+            let _ = self
+                .window
+                .upgrade_in_event_loop(|window| window.invoke_news());
         }
-        let now = Instant::now();
-        let last = self.last_frame.replace(now);
-        if self.bench_is_over() && !self.navigation.is_moving(self.start.elapsed()) {
-            self.still_frames += 1;
-            return;
-        }
-        self.frame_ms
-            .extend(last.map(|last| (now - last).as_secs_f32() * 1000.0));
-        let elapsed = self.start.elapsed();
-        if !self.bench_is_over() && !self.navigation.is_moving(elapsed) {
-            // Two games have no loop, so the row goes back and forth.
-            if games < 3 && self.drawn.is_some() {
-                self.direction = if self.navigation.selected() == 0 {
-                    1
-                } else {
-                    -1
-                };
-            }
-            self.navigation.press(elapsed, self.direction);
-        }
-    }
-
-    fn report(&self, options: &Options) -> Option<String> {
-        // The first frames include creating the window and sending the covers.
-        let stats = FrameStats::new(self.frame_ms.get(5..)?)?;
-        let mut text = String::new();
-        let _ = write!(
-            text,
-            "games={} size={:?} frames={} p50={:.2} p99={:.2} within={:.4} still={}",
-            options.games,
-            options.size,
-            self.frame_ms.len(),
-            stats.p50,
-            stats.p99,
-            stats.share_within(BUDGET_MS),
-            self.still_frames,
-        );
-        Some(text)
     }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let options = Rc::new(Options::from_args()?);
+    let options = Options::from_args()?;
     slint::BackendSelector::new()
         .require_wgpu_30(WGPUConfiguration::default())
         .select()?;
     let window = MainWindow::new()?;
-    let scene = Rc::new(RefCell::new(Scene {
-        start: Instant::now(),
-        navigation: Navigation::new(options.games),
-        renderer: None,
-        drawn: None,
-        direction: 1,
-        bench: options.bench,
-        last_frame: None,
-        frame_ms: Vec::new(),
-        still_frames: 0,
-    }));
+    let (news, inbox) = channel();
+    let mailbox = Mailbox {
+        news,
+        window: window.as_weak(),
+    };
+    let images = images::start({
+        let mailbox = mailbox.clone();
+        move |image| mailbox.send(News::Image(image))
+    });
+    let app = App::new(window.as_weak(), options.language, options.size, images);
+    let app = Rc::new(RefCell::new(app));
 
     window.window().set_rendering_notifier({
-        let (window, scene, options) = (window.as_weak(), scene.clone(), options.clone());
-        move |state, api| {
-            if let Some(window) = window.upgrade() {
-                on_render(&window, &mut scene.borrow_mut(), &options, state, api);
-            }
-        }
+        let app = app.clone();
+        move |state, api| on_render(&mut app.borrow_mut(), &state, api)
     })?;
-    window.on_move({
-        let (window, scene) = (window.as_weak(), scene.clone());
-        move |direction| {
-            let mut scene = scene.borrow_mut();
-            let now = scene.start.elapsed();
-            scene.navigation.press(now, direction);
-            if let Some(window) = window.upgrade() {
-                window.window().request_redraw();
-            }
+    window.on_press({
+        let app = app.clone();
+        move |pressed| {
+            let button = match pressed {
+                Pressed::Left => Button::Left,
+                Pressed::Right => Button::Right,
+                Pressed::Up => Button::Up,
+                Pressed::Down => Button::Down,
+                Pressed::A => Button::A,
+                Pressed::B => Button::B,
+            };
+            answer(app.borrow_mut().press(button));
         }
     });
-    window.on_quit(|| {
-        let _ = slint::quit_event_loop();
+    window.on_news({
+        let app = app.clone();
+        move || on_news(&app, &inbox)
     });
-    window.window().set_fullscreen(true);
-    if let Some(duration) = options.bench {
-        Timer::single_shot(duration + STILL, || {
-            let _ = slint::quit_event_loop();
-        });
-    }
-    window.run()?;
+    window.on_rest({
+        let app = app.clone();
+        move || app.borrow_mut().take_rest()
+    });
+    tick(app.clone());
 
-    if let (Some(log), Some(report)) = (&options.log, scene.borrow().report(&options)) {
+    let files = match options.bench {
+        Some(duration) => {
+            let files = Files::new()?;
+            let games = files.games(options.games)?;
+            app.borrow_mut().bench = Some(Bench::new(duration));
+            app.borrow_mut().receive(games);
+            let end = mailbox.clone();
+            let press = move |button| mailbox.send(News::Press(button, Instant::now()));
+            bench::drive(options.games, duration, press, move || end.send(News::End));
+            Some(files)
+        }
+        None => {
+            listen(mailbox);
+            answer(Some(FromUi::Ready));
+            None
+        }
+    };
+    window.window().set_fullscreen(true);
+    window.run()?;
+    drop(files);
+
+    let app = app.borrow();
+    let report = app
+        .bench
+        .as_ref()
+        .and_then(|bench| bench.report(app.games()));
+    if let (Some(log), Some(report)) = (&options.log, report) {
         std::fs::write(log, report)?;
     }
     Ok(())
 }
 
-fn on_render(
-    window: &MainWindow,
-    scene: &mut Scene,
-    options: &Options,
-    state: RenderingState,
-    api: &GraphicsAPI,
-) {
-    match (state, api) {
-        (RenderingState::BeforeRendering, GraphicsAPI::WGPU30 { device, queue, .. }) => {
-            let renderer = scene.renderer.get_or_insert_with(|| {
-                let screen = window.window().size();
-                let (width, height) = options.size.unwrap_or((screen.width, screen.height));
-                let mut renderer =
-                    CarouselRenderer::new(device.clone(), queue.clone(), width, height);
-                renderer.set_covers(&test_covers(options.games));
-                renderer
-            });
-            let now = scene.start.elapsed();
-            let position = scene.navigation.position(now);
-            // Nothing is drawn, and no new frame is asked for, while the row is still.
-            if scene.drawn != Some(position) {
-                let texture = renderer.render(&layout(options.games, position));
-                match Image::try_from(texture) {
-                    Ok(image) => window.set_carousel(image),
-                    Err(error) => eprintln!("the carousel cannot be shown: {error}"),
-                }
-                let name = match options.games {
-                    0 => String::new(),
-                    _ => format!("Game {}", scene.navigation.selected() + 1),
-                };
-                window.set_game_name(name.into());
-                scene.drawn = Some(position);
-            }
-            scene.measure(options.games);
-            if scene.navigation.is_moving(now) || scene.navigation.is_moving(scene.start.elapsed())
-            {
-                window.window().request_redraw();
+/// Reads what the agent writes, until it closes.
+fn listen(mailbox: Mailbox) {
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            if let Some(message) = from_line(&line) {
+                mailbox.send(News::Message(message));
             }
         }
-        (RenderingState::RenderingTeardown, _) => scene.renderer = None,
+        mailbox.send(News::End);
+    });
+}
+
+fn on_news(app: &RefCell<App>, inbox: &Receiver<News>) {
+    for news in inbox.try_iter() {
+        match news {
+            News::Message(ToUi::Press(button)) => answer(app.borrow_mut().press(button)),
+            News::Message(ToUi::Front(window)) => system::give_front(window),
+            News::Message(message) => app.borrow_mut().receive(message),
+            News::Press(button, sent) => {
+                let mut app = app.borrow_mut();
+                app.bench.iter_mut().for_each(|bench| bench.press(sent));
+                app.press(button);
+            }
+            News::Image(image) => app.borrow_mut().take_image(image),
+            News::End => {
+                let _ = slint::quit_event_loop();
+            }
+        }
+    }
+}
+
+/// Tells the agent what the user wants.
+fn answer(message: Option<FromUi>) {
+    let Some(message) = message else { return };
+    let mut out = std::io::stdout().lock();
+    // Without an agent there is nobody to tell.
+    let _ = out.write_all(to_line(&message).as_bytes());
+    let _ = out.flush();
+    if message == FromUi::Exit {
+        let _ = slint::quit_event_loop();
+    }
+}
+
+/// Updates the clock now and at the start of each minute.
+fn tick(app: Rc<RefCell<App>>) {
+    app.borrow().tick();
+    let left = Duration::from_secs(60 - system::unix_now() % 60);
+    Timer::single_shot(left, move || tick(app));
+}
+
+fn on_render(app: &mut App, state: &RenderingState, api: &GraphicsAPI) {
+    match (state, api) {
+        (RenderingState::BeforeRendering, GraphicsAPI::WGPU30 { device, queue, .. }) => {
+            app.before_frame(device, queue);
+        }
+        (RenderingState::AfterRendering, _) => app.after_frame(),
+        (RenderingState::RenderingTeardown, _) => app.drop_renderer(),
         _ => {}
     }
 }

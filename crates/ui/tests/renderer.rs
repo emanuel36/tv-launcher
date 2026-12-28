@@ -8,6 +8,9 @@ use slint::wgpu_30::wgpu;
 use tv_core::carousel::{Placement, layout};
 use tv_ui::renderer::CarouselRenderer;
 
+/// Color of the games. Black, so that their glow does not add light to the pixels.
+const BLACK: [u8; 3] = [0; 3];
+
 const WIDTH: u32 = 3840;
 const HEIGHT: u32 = 2160;
 const COLORS: [[u8; 4]; 5] = [
@@ -54,13 +57,21 @@ fn draw(count: usize) -> Frame {
 }
 
 fn draw_placements(placements: &[Placement]) -> Frame {
+    draw_after(placements, |_| {})
+}
+
+fn cover(color: [u8; 4]) -> RgbaImage {
+    RgbaImage::from_pixel(600, 900, Rgba(color))
+}
+
+/// Draws the covers of `COLORS`, after a change to them.
+fn draw_after(placements: &[Placement], change: impl FnOnce(&mut CarouselRenderer)) -> Frame {
     let (device, queue) = device();
     let mut renderer = CarouselRenderer::new(device.clone(), queue.clone(), WIDTH, HEIGHT);
-    let covers: Vec<_> = COLORS
-        .iter()
-        .map(|color| RgbaImage::from_pixel(600, 900, Rgba(*color)))
-        .collect();
-    renderer.set_covers(&covers);
+    for (game, color) in COLORS.into_iter().enumerate() {
+        renderer.set_cover(game, BLACK, Some(&cover(color)));
+    }
+    change(&mut renderer);
     let texture = renderer.render(placements);
 
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -137,7 +148,8 @@ fn color_of_a_fading_cover_is_not_darkened() {
     // The shadow behind the cover shows through it, which adds alpha and darkens it.
     let [red, green, blue, alpha] = draw_placements(&placements).at(1920, 965);
     let shadow = 0.5 * 0.6;
-    let expected_alpha = 0.5 + 0.5 * shadow;
+    let glow = 0.5 * 0.533;
+    let expected_alpha = 1.0 - 0.5 * (1.0 - shadow) * (1.0 - glow);
     near(
         [red, green, blue, alpha],
         [
@@ -148,4 +160,37 @@ fn color_of_a_fading_cover_is_not_darkened() {
         ],
         3,
     );
+}
+
+#[test]
+fn replacing_one_cover_keeps_the_others() {
+    let frame = draw_after(&layout(5, 0.0), |renderer| {
+        renderer.set_cover(0, BLACK, Some(&cover([0, 0, 255, 255])));
+    });
+    near(frame.at(1920, 965), [0, 0, 255, 255], 2);
+    near(frame.at(2784, 965), [0, 138, 0, 255], 4);
+}
+
+#[test]
+fn a_new_order_keeps_the_covers() {
+    let frame = draw_after(&layout(2, 0.0), |renderer| {
+        renderer.arrange(&[Some(1), None])
+    });
+    near(frame.at(1920, 965), [0, 255, 0, 255], 2);
+}
+
+#[test]
+fn a_game_without_a_cover_has_its_color() {
+    let frame = draw_after(&layout(5, 0.0), |r| r.set_cover(0, [200, 40, 40], None));
+    near(frame.at(1500, 400), [180, 37, 37, 255], 12);
+    near(frame.at(2300, 1500), [30, 16, 20, 255], 14);
+}
+
+#[test]
+fn the_selected_game_glows() {
+    let frame = draw_after(&layout(1, 0.0), |r| r.set_cover(0, [255, 0, 0], None));
+    let [red, green, _, near_alpha] = frame.at(1440, 965);
+    let [.., far_alpha] = frame.at(1200, 965);
+    assert!(red > 60 && green == 0 && near_alpha > far_alpha + 20);
+    assert_eq!(frame.at(800, 965)[3], 0);
 }

@@ -9,5 +9,14 @@ tv-core.workspace = true
 image.workspace = true
 slint.workspace = true
 
+[dependencies.windows]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_System_Time",
+    "Win32_UI_WindowsAndMessaging",
+]
+
 [build-dependencies]
 slint-build.workspace = true

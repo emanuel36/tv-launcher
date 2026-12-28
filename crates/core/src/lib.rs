@@ -11,4 +11,5 @@ pub mod pad_input;
 pub mod session;
 pub mod steam;
 pub mod texts;
+pub mod transition;
 pub mod vdf;
