@@ -7,8 +7,8 @@ use tv_agent::settings_file::SettingsFile;
 use tv_agent::signals::{self, Signal};
 use tv_agent::store::Online;
 use tv_agent::{
-    displays, folder_games, programs, prove_during_game, prove_return, prove_round_trip, prove_tv,
-    system,
+    displays, folder_games, programs, prove_during_game, prove_return, prove_round_trip,
+    prove_screens, prove_tv, system,
 };
 use tv_core::displays::{Display, Mode};
 use tv_core::settings::Settings;
@@ -29,7 +29,8 @@ tv-agent prove-during-game --case real --game <id> --log <file>
 tv-agent prove-during-game --case big-picture --log <file>
 tv-agent prove-round-trip --case real --game steam-<id> --log <file>
 tv-agent prove-tv --case <off|connect|exit|blink|behind|leave|game|game-mode|game-first|crash|\
-mouse|awake> --runs <n> --log <file>";
+mouse|awake> --runs <n> --log <file>
+tv-agent prove-screens --case <settings|choose|search|add|first-use|hide> --runs <n> --log <file>";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -130,6 +131,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     if command == "prove-during-game" {
         let case = prove_during_game::Case::parse(case).ok_or(USAGE)?;
         return prove_during_game::run(case, runs, log);
+    }
+    if command == "prove-screens" {
+        let case = prove_screens::Case::parse(case).ok_or(USAGE)?;
+        return prove_screens::run(case, runs, log);
     }
     if command == "prove-tv" {
         let case = prove_tv::Case::parse(case).ok_or(USAGE)?;

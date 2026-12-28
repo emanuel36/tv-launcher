@@ -16,6 +16,7 @@ pub mod programs;
 pub mod prove_during_game;
 pub mod prove_return;
 pub mod prove_round_trip;
+pub mod prove_screens;
 pub mod prove_tv;
 pub mod settings_file;
 pub mod signals;

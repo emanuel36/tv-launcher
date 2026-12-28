@@ -229,6 +229,18 @@ impl Stage {
         Ok(true)
     }
 
+    /// Whether the interface closes, after the agent did.
+    pub fn is_gone(&self, limit: Duration) -> Outcome<bool> {
+        let start = Instant::now();
+        while self.ui()?.is_some() {
+            if start.elapsed() > limit {
+                return Ok(false);
+            }
+            sleep(POLL);
+        }
+        Ok(true)
+    }
+
     pub fn log(&mut self, text: &str) -> Outcome<()> {
         let now = self.start.elapsed().as_secs_f32();
         writeln!(self.log, "{now:8.3} {text}")?;
