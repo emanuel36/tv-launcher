@@ -22,12 +22,12 @@ tv-agent displays [--auto <number> <on|off>] [--data <folder>]
 tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>
 tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash|timeout|resume> --runs <n> --log <file>
 tv-agent prove-during-game --case <tap|other|full-screen|exit|close|asks|ignores|hangs|switch|\
-switch-no|switch-stuck|gap|freezes|crashes|steam-window> --runs <n> --log <file>
+switch-no|switch-stuck|gap|freezes|ghost|crashes|steam-window> --runs <n> --log <file>
 tv-agent prove-during-game --case real --game <id> --log <file>
 tv-agent prove-during-game --case big-picture --log <file>
 tv-agent prove-round-trip --case real --game steam-<id> --log <file>
-tv-agent prove-tv --case <off|connect|exit|blink|leave|game|game-mode|game-first|crash|mouse|\
-awake> --runs <n> --log <file>";
+tv-agent prove-tv --case <off|connect|exit|blink|behind|leave|game|game-mode|game-first|crash|\
+mouse|awake> --runs <n> --log <file>";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow,
 };
@@ -15,9 +15,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetShellWindow,
     GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST,
-    HWND_TOPMOST, IsIconic, IsWindowVisible, SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
-    ShowWindowAsync, WINDOWPLACEMENT, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    HWND_TOPMOST, IsHungAppWindow, IsIconic, IsWindowVisible, PostMessageW, SC_MINIMIZE,
+    SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINDOWPLACEMENT,
+    WM_SYSCOMMAND, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::BOOL;
 
@@ -97,7 +98,7 @@ pub fn bring_to_front(target: HWND, game_pids: &[u32], games: &[PathBuf], asked:
     if unsafe { IsIconic(target) }.as_bool() {
         restore(target);
     }
-    let kind = if game_pids.contains(&process_of(front)) {
+    let kind = if is_of(front, game_pids) {
         FrontKind::Game
     } else if is_desktop(front) {
         FrontKind::Desktop
@@ -113,7 +114,7 @@ pub fn bring_to_front(target: HWND, game_pids: &[u32], games: &[PathBuf], asked:
             match method {
                 Method::Plain => {}
                 Method::Minimize => {
-                    let _ = unsafe { ShowWindowAsync(front, SW_MINIMIZE) };
+                    minimize_front(front);
                     minimized = Some(front);
                     wait_until(|| foreground() != front);
                 }
@@ -132,6 +133,27 @@ pub fn bring_to_front(target: HWND, game_pids: &[u32], games: &[PathBuf], asked:
             wait_until(|| foreground() == target)
         });
     Attempt { method, minimized }
+}
+
+/// Minimizes the window in front, also if its program does not answer. Windows then shows a window
+/// of its own in that place, and only obeys to what its minimize button does.
+fn minimize_front(front: HWND) {
+    if !unsafe { IsHungAppWindow(front) }.as_bool() {
+        return minimize(front);
+    }
+    let press_button = |window: HWND| {
+        let button = WPARAM(SC_MINIMIZE as usize);
+        let _ = unsafe { PostMessageW(Some(window), WM_SYSCOMMAND, button, LPARAM(0)) };
+    };
+    press_button(front);
+    if !is_stand_in(front) && wait_until(|| is_stand_in(foreground())) {
+        press_button(foreground());
+    }
+}
+
+/// Whether a window is the one that Windows shows for a program that does not answer.
+fn is_stand_in(window: HWND) -> bool {
+    class_of(window) == "Ghost"
 }
 
 /// Takes a window out of the way.
@@ -182,12 +204,15 @@ pub fn keep_above(window: HWND, above: bool) {
 
 /// Whether a window is the desktop, the taskbar or nothing at all.
 fn is_desktop(window: HWND) -> bool {
-    let mut name = [0u16; 64];
-    let length = unsafe { GetClassNameW(window, &mut name) };
-    let name = String::from_utf16_lossy(&name[..usize::try_from(length).unwrap_or(0)]);
     window.is_invalid()
         || window == unsafe { GetShellWindow() }
-        || ["Progman", "WorkerW", "Shell_TrayWnd"].contains(&name.as_str())
+        || ["Progman", "WorkerW", "Shell_TrayWnd"].contains(&class_of(window).as_str())
+}
+
+fn class_of(window: HWND) -> String {
+    let mut name = [0u16; 64];
+    let length = unsafe { GetClassNameW(window, &mut name) };
+    String::from_utf16_lossy(&name[..usize::try_from(length).unwrap_or(0)])
 }
 
 /// Whether a window covers its whole screen and has no title bar.
@@ -210,6 +235,15 @@ pub fn process_of(window: HWND) -> u32 {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
     pid
+}
+
+/// Whether a window is of one of these processes. While a program does not answer, Windows may show
+/// a window of its own in the place of the one of that program.
+pub fn is_of(window: HWND, pids: &[u32]) -> bool {
+    let is_hung =
+        |it: HWND| pids.contains(&process_of(it)) && unsafe { IsHungAppWindow(it) }.as_bool();
+    pids.contains(&process_of(window))
+        || (is_stand_in(window) && every_window().into_iter().any(is_hung))
 }
 
 /// The largest visible window of a group of processes.
@@ -238,10 +272,15 @@ pub fn windows_of(pids: &[u32]) -> Vec<HWND> {
 
 /// Every visible window, from the one on top to the one at the bottom.
 pub fn all_windows() -> Vec<HWND> {
+    let mut windows = every_window();
+    windows.retain(|window| unsafe { IsWindowVisible(*window) }.as_bool());
+    windows
+}
+
+fn every_window() -> Vec<HWND> {
     let mut windows: Vec<HWND> = Vec::new();
     // Enumeration only fails if the callback stops it, and it never does.
     let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut windows as isize)) };
-    windows.retain(|window| unsafe { IsWindowVisible(*window) }.as_bool());
     windows
 }
 

@@ -30,7 +30,8 @@ use crate::art::{Library, Prepared};
 use crate::closing::Closing;
 use crate::folder_games;
 use crate::foreground::{
-    Asked, Attempt, bring_to_front, foreground, is_full_screen, process_of, restore, window_of_ui,
+    Asked, Attempt, bring_to_front, foreground, is_full_screen, is_of, process_of, restore,
+    window_of_ui,
 };
 use crate::pad_source::{PadFile, PadSource};
 use crate::played::Played;
@@ -611,7 +612,7 @@ impl Launcher {
         let pids = self.game_pids().unwrap_or_default();
         let front = if self.is_ui_in_front() {
             Front::Launcher
-        } else if pids.contains(&process_of(window)) {
+        } else if is_of(window, &pids) {
             Front::Game
         } else if is_full_screen(window) {
             Front::FullScreen

@@ -14,10 +14,12 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 use crate::foreground::{
-    all_windows, foreground, is_full_screen, main_window, minimize, process_of, size_on_screen,
+    all_windows, foreground, is_full_screen, main_window, minimize, process_of, restore,
+    size_on_screen,
 };
 use crate::processes::{pids_in_folder, program_name};
 use crate::prove_round_trip::{self as trip, Stage};
+use crate::prove_tv::{click, touch};
 use crate::system;
 
 /// What the fake game does when it gets one of these messages.
@@ -84,6 +86,8 @@ pub enum Case {
     Gap,
     /// The game stops answering while it is in front.
     Freezes,
+    /// The same, after a click that makes Windows put a window of its own in its place.
+    Ghost,
     /// The interface fails more times than it is opened again.
     Crashes,
     /// Steam shows a window while the game opens.
@@ -106,6 +110,7 @@ impl Case {
             "switch-stuck" => Self::SwitchStuck,
             "gap" => Self::Gap,
             "freezes" => Self::Freezes,
+            "ghost" => Self::Ghost,
             "crashes" => Self::Crashes,
             "steam-window" => Self::SteamWindow,
             _ => return None,
@@ -465,6 +470,10 @@ impl Proof {
                 self.choose_switch(&mut steps)?;
                 let told = |stage: &Stage| Ok(stage.agent_log().contains("did not close"));
                 steps.push(("the launcher says so", self.stage.wait_until(STUCK, told)?));
+                // The launcher may have had to minimize the game to come over it.
+                let game = main_window(&self.stage.game_pids()?).ok_or("the game closed")?;
+                restore(game);
+                sleep(SECOND);
                 let ui = self.stage.ui()?.ok_or("the interface closed")?;
                 minimize(main_window(&[ui]).ok_or("the interface has no window")?);
                 let is_front = |stage: &Stage| stage.is_game_in_front();
@@ -496,10 +505,16 @@ impl Proof {
                 sleep(2 * SECOND);
                 steps.push(("it stays", is_ui_in_front(&self.stage)?));
             }
-            Case::Freezes => {
+            Case::Freezes | Case::Ghost => {
                 self.post(FREEZE)?;
+                sleep(SECOND);
+                // After any input, Windows only lets the program in front give the front away.
+                match self.case {
+                    Case::Ghost if self.stage.is_game_in_front()? => click(),
+                    _ => touch(),
+                }
                 // Windows takes 5 s to see it.
-                sleep(7 * SECOND);
+                sleep(6 * SECOND);
                 steps.push(("the launcher comes", self.tap_for_ui()?));
                 sleep(SECOND);
                 for button in [DOWN, A, DOWN, A] {
