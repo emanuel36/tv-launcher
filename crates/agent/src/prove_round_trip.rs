@@ -11,17 +11,21 @@ use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HWND};
+use tv_core::steam;
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VIRTUAL_KEY, VK_ESCAPE, VK_RETURN,
 };
-use windows::Win32::UI::WindowsAndMessaging::{SW_MINIMIZE, ShowWindowAsync};
+use windows::Win32::UI::WindowsAndMessaging::{
+    PostMessageW, SW_MINIMIZE, ShowWindowAsync, WM_CLOSE,
+};
 
 use crate::foreground::{foreground, main_window, process_of, size_on_screen};
-use crate::processes::{pids_in_folder, real_path};
+use crate::processes::{pids_in_folder, program_name, real_path};
 use crate::prove_return::FILE_NAME;
+use crate::system;
 
 /// Where the game of the fake Steam is, from its folder.
 pub const STEAM_GAME: &str = r"steamapps\common\Fake Steam Game";
@@ -35,6 +39,11 @@ const GAME_IN_FRONT: Duration = Duration::from_secs(10);
 const GAME_CLOSES: Duration = Duration::from_secs(20);
 const BACK: Duration = Duration::from_secs(7);
 const BACK_AFTER_CRASH: Duration = Duration::from_secs(10);
+/// The same for a real game, which is left alone for a while. The limit to reach the front leaves
+/// time to see the message that the launcher shows after 60 s.
+const REAL_IN_FRONT: Duration = Duration::from_secs(75);
+const REAL_PLAY: Duration = Duration::from_secs(30);
+const LOOK: Duration = Duration::from_millis(200);
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
@@ -75,6 +84,17 @@ pub fn run(case: Case, runs: u32, log: &Path) -> Outcome<()> {
     outcome
 }
 
+/// Opens a real game of Steam, given as `steam-<id>`, leaves it alone for a while and closes it.
+/// Without progress to lose, it is ended if it does not close when asked.
+pub fn run_real(id: &str, log: &Path) -> Outcome<()> {
+    let mut stage = Stage::open_real(id, log)?;
+    let outcome = stage.play_real();
+    if let Err(error) = &outcome {
+        stage.log(&format!("ERROR {error}"))?;
+    }
+    outcome
+}
+
 /// Presses a key if this process is in front. The proof calls it in a process of its own, as
 /// Windows may trust whoever sends input.
 pub fn press_key(key: u16, pid: u32) {
@@ -108,20 +128,11 @@ struct Stage {
 
 impl Stage {
     fn open(case: Case, log: &Path) -> Outcome<Self> {
-        let own = std::env::current_exe()?;
-        let build = own.parent().ok_or("no build folder")?;
-        let root = build.join("proof-trip");
-        if root.exists() {
-            fs::remove_dir_all(&root)?;
-        }
-        let (programs, steam) = (root.join("bin"), root.join("steam"));
-        let (games, data) = (root.join("games"), root.join("data"));
+        let (build, root) = new_folder()?;
+        let (steam, games) = (root.join("steam"), root.join("games"));
         let folder_game = games.join(FOLDER_GAME);
-        for folder in [&programs, &data, &folder_game, &steam.join(STEAM_GAME)] {
+        for folder in [&folder_game, &steam.join(STEAM_GAME)] {
             fs::create_dir_all(folder)?;
-        }
-        for name in ["tv-agent.exe", "tv-ui.exe"] {
-            fs::copy(build.join(name), programs.join(name))?;
         }
         let fake = build.join("examples").join("fake_window.exe");
         fs::copy(&fake, steam.join("steam.exe"))?;
@@ -139,8 +150,7 @@ impl Stage {
              \"installdir\" \"Fake Steam Game\" }",
         )?;
 
-        let mut command = Command::new(programs.join("tv-agent.exe"));
-        command.arg("--data").arg(&data);
+        let mut command = agent(&root);
         command.arg("--steam").arg(&steam);
         command.arg("--games").arg(&games);
         if case != Case::Folder {
@@ -153,13 +163,42 @@ impl Stage {
         } else {
             steam.join(STEAM_GAME)
         };
-        let agent = command.arg("--offline").creation_flags(NO_WINDOW).spawn()?;
+        Self::start(case, command.arg("--offline"), &root, &game, log)
+    }
+
+    /// The same with a game of the Steam of this PC.
+    fn open_real(id: &str, log: &Path) -> Outcome<Self> {
+        let steam = system::steam_folder().ok_or("Steam is not installed")?;
+        let games = steam::installed(&steam);
+        let game = games.iter().find(|game| game.id == id);
+        let game = game.ok_or("Steam does not have this game installed")?;
+        if !pids_in_folder(&real_path(&game.folder))?.is_empty() {
+            return Err("the game is already open".into());
+        }
+        let (_, root) = new_folder()?;
+        let mut command = agent(&root);
+        Self::start(
+            Case::Steam,
+            command.args(["--only", id]),
+            &root,
+            &game.folder,
+            log,
+        )
+    }
+
+    fn start(
+        case: Case,
+        command: &mut Command,
+        root: &Path,
+        game: &Path,
+        log: &Path,
+    ) -> Outcome<Self> {
         Ok(Self {
             case,
-            agent,
-            programs: real_path(&programs),
-            game: real_path(&game),
-            data,
+            agent: command.creation_flags(NO_WINDOW).spawn()?,
+            programs: real_path(&root.join("bin")),
+            game: real_path(game),
+            data: root.join("data"),
             start: Instant::now(),
             log: File::create(log)?,
         })
@@ -223,6 +262,74 @@ impl Stage {
         self.log(&format!("RESULT {ok}/{runs}"))
     }
 
+    /// Opens the real game, leaves it alone and closes it.
+    fn play_real(&mut self) -> Outcome<()> {
+        let ui = self.wait_for_ui()?;
+        // Time to list the game and to prepare its art.
+        sleep(Duration::from_secs(8));
+        self.press(VK_RETURN, ui)?;
+        let pressed = Instant::now();
+        self.log("the key was pressed")?;
+        let reached = self.follow(REAL_IN_FRONT, |stage| stage.is_game_in_front())?;
+        let opening = pressed.elapsed().as_secs_f32();
+        self.log(&format!("game in front: {reached} after {opening:.1} s"))?;
+        if reached {
+            self.follow(REAL_PLAY, |_| Ok(false))?;
+        }
+
+        let pids = self.game_pids()?;
+        if let Some(window) = main_window(&pids) {
+            self.log("asked to close")?;
+            unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0))? };
+        }
+        let is_closed = |stage: &Self| Ok(stage.game_pids()?.is_empty());
+        if !self.follow(GAME_CLOSES, is_closed)? {
+            // It was never played, so there is no progress to lose.
+            self.log("still open, so its processes are ended")?;
+            for pid in self.game_pids()? {
+                end(pid)?;
+            }
+            self.follow(GAME_CLOSES, is_closed)?;
+        }
+        let closed = Instant::now();
+        let before = self.played();
+        let is_back = |stage: &Self| Ok(stage.ui()? == Some(process_of(foreground())));
+        let back = self.follow(BACK_AFTER_CRASH, is_back)?;
+        let returning = closed.elapsed().as_secs_f32();
+        let saved = self.follow(BACK_AFTER_CRASH, |stage| Ok(stage.played() != before))?;
+        sleep(Duration::from_secs(1));
+        let stayed = is_back(self)?;
+        let is_ok = reached && back && stayed && saved;
+        self.log(&format!(
+            "RESULT {} back={back} after {returning:.1} s stayed={stayed} saved={saved} played={}",
+            if is_ok { "OK" } else { "FAILED" },
+            self.played()
+        ))
+    }
+
+    /// Waits as `wait_until`, and writes what changes in the windows of the game and in front.
+    /// Only names of programs and sizes, as titles may have personal data.
+    fn follow(&mut self, limit: Duration, done: impl Fn(&Self) -> Outcome<bool>) -> Outcome<bool> {
+        let start = Instant::now();
+        let mut last = String::new();
+        while start.elapsed() < limit {
+            let pids = self.game_pids()?;
+            let mut names: Vec<_> = pids.iter().filter_map(|pid| program_name(*pid)).collect();
+            names.sort();
+            let window = main_window(&pids).map(|window| size_on_screen(window).0);
+            let front = program_name(process_of(foreground()));
+            let now = format!("game={names:?} window={window:?} front={front:?}");
+            if now != last {
+                self.log(&now)?;
+                last = now;
+            }
+            if self.wait_until(LOOK, &done)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The time played that the agent saved.
     fn played(&self) -> String {
         fs::read_to_string(self.data.join("played.json")).unwrap_or_default()
@@ -267,16 +374,19 @@ impl Stage {
         done: impl Fn(&Self) -> Outcome<bool>,
     ) -> Outcome<bool> {
         let start = Instant::now();
-        while start.elapsed() < limit {
+        // Looks at least once, however short the limit is.
+        loop {
             if done(self)? {
                 return Ok(true);
             }
             if self.agent.try_wait()?.is_some() {
                 return Err("the agent closed".into());
             }
+            if start.elapsed() >= limit {
+                return Ok(false);
+            }
             sleep(POLL);
         }
-        Ok(false)
     }
 }
 
@@ -291,6 +401,30 @@ impl Drop for Stage {
             sleep(POLL);
         }
     }
+}
+
+/// Creates the folder of the proof, with copies of both programs, and returns the folder where they
+/// were built and the new one.
+fn new_folder() -> Outcome<(PathBuf, PathBuf)> {
+    let own = std::env::current_exe()?;
+    let build = own.parent().ok_or("no build folder")?;
+    let root = build.join("proof-trip");
+    if root.exists() {
+        fs::remove_dir_all(&root)?;
+    }
+    fs::create_dir_all(root.join("bin"))?;
+    fs::create_dir_all(root.join("data"))?;
+    for name in ["tv-agent.exe", "tv-ui.exe"] {
+        fs::copy(build.join(name), root.join("bin").join(name))?;
+    }
+    Ok((build.to_owned(), root))
+}
+
+/// The copy of the agent in that folder, still without the options about games.
+fn agent(root: &Path) -> Command {
+    let mut command = Command::new(root.join("bin").join("tv-agent.exe"));
+    command.arg("--data").arg(root.join("data"));
+    command
 }
 
 fn minimize(window: HWND) {

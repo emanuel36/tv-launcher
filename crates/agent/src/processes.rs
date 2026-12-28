@@ -68,6 +68,12 @@ pub fn pids_in_folder(folder: &Path) -> Result<Vec<u32>> {
     }
 }
 
+/// File name of the program of a process, if Windows allows reading it.
+pub fn program_name(pid: u32) -> Option<String> {
+    let path = program_path(pid)?;
+    Some(path.file_name()?.to_string_lossy().into_owned())
+}
+
 /// Full path of the program of a process, if Windows allows reading it.
 fn program_path(pid: u32) -> Option<PathBuf> {
     let process =

@@ -12,7 +12,8 @@ tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--only <id>] [
 [--log <file>]
 tv-agent list [--art]
 tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>
-tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash> --runs <n> --log <file>";
+tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash> --runs <n> --log <file>
+tv-agent prove-round-trip --case real --game steam-<id> --log <file>";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -51,6 +52,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             log: folder("--log").unwrap_or_else(|| data.join("agent.log")),
             data,
         });
+    }
+    if let (Some("prove-round-trip"), Some("real"), Some(game), Some(log)) = (
+        args.first().map(String::as_str),
+        value("--case"),
+        value("--game"),
+        value("--log"),
+    ) {
+        return prove_round_trip::run_real(game, Path::new(log));
     }
     let runs = value("--runs").and_then(|runs| runs.parse().ok());
     let (Some(command), Some(case), Some(runs), Some(log)) =
