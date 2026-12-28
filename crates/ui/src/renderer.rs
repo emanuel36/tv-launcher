@@ -1,0 +1,303 @@
+//! Draws the covers of the Showcase into a texture that Slint shows as an image.
+
+use image::RgbaImage;
+use image::imageops::thumbnail;
+use slint::wgpu_30::wgpu;
+use tv_core::carousel::Placement;
+use wgpu::util::DeviceExt;
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const SAMPLES: u32 = 4;
+/// Numbers in each instance: center, turn and look, as in the shader.
+const INSTANCE_FLOATS: usize = 8;
+
+/// Draws covers with perspective, round corners and shadows on a transparent background.
+pub struct CarouselRenderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    size: wgpu::Extent3d,
+    /// Used in turns, so that Slint never reads the one being drawn.
+    targets: [wgpu::Texture; 2],
+    next_target: usize,
+    smooth: wgpu::TextureView,
+    cover_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    cover_pipeline: wgpu::RenderPipeline,
+    shadow_pipeline: wgpu::RenderPipeline,
+    covers: Vec<wgpu::BindGroup>,
+}
+
+impl CarouselRenderer {
+    /// `width` and `height` are the size of the texture, in pixels.
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, width: u32, height: u32) -> Self {
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let shader = device.create_shader_module(wgpu::include_wgsl!("carousel.wgsl"));
+        let cover_layout = cover_layout(&device);
+        let pipeline = |name: &str, group: Option<&wgpu::BindGroupLayout>| {
+            create_pipeline(&device, &shader, name, group)
+        };
+        Self {
+            size,
+            targets: [create_target(&device, size), create_target(&device, size)],
+            next_target: 0,
+            smooth: create_smooth_target(&device, size),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                anisotropy_clamp: 4,
+                ..Default::default()
+            }),
+            cover_pipeline: pipeline("cover", Some(&cover_layout)),
+            shadow_pipeline: pipeline("shadow", None),
+            cover_layout,
+            covers: Vec::new(),
+            device,
+            queue,
+        }
+    }
+
+    /// Replaces the covers. The position of each one is the index of its game.
+    pub fn set_covers(&mut self, covers: &[RgbaImage]) {
+        self.covers = covers.iter().map(|cover| self.upload(cover)).collect();
+    }
+
+    /// Draws one frame. Placements of games without a cover are skipped.
+    pub fn render(&mut self, placements: &[Placement]) -> wgpu::Texture {
+        let screen_height = 100.0 * self.size.height as f32 / self.size.width as f32;
+        let drawn: Vec<&Placement> = placements
+            .iter()
+            .filter(|p| p.game < self.covers.len())
+            .collect();
+        let instances: Vec<u8> = drawn
+            .iter()
+            .flat_map(|placement| instance(placement, screen_height))
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        let instances = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("covers"),
+                contents: &instances,
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+
+        let target = self.targets[self.next_target].clone();
+        self.next_target = 1 - self.next_target;
+        let view = target.create_view(&Default::default());
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("carousel"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.smooth,
+                    depth_slice: None,
+                    resolve_target: Some(&view),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Discard,
+                    },
+                })],
+                ..Default::default()
+            });
+            if !drawn.is_empty() {
+                pass.set_vertex_buffer(0, instances.slice(..));
+            }
+            for (index, placement) in (0u32..).zip(&drawn) {
+                pass.set_pipeline(&self.shadow_pipeline);
+                pass.draw(0..4, index..index + 1);
+                pass.set_pipeline(&self.cover_pipeline);
+                pass.set_bind_group(0, &self.covers[placement.game], &[]);
+                pass.draw(0..4, index..index + 1);
+            }
+        }
+        self.queue.submit([encoder.finish()]);
+        target
+    }
+
+    /// Sends a cover to the graphics card with smaller copies, so that it does not shimmer.
+    fn upload(&self, cover: &RgbaImage) -> wgpu::BindGroup {
+        let size = wgpu::Extent3d {
+            width: cover.width(),
+            height: cover.height(),
+            depth_or_array_layers: 1,
+        };
+        let levels = size.max_mips(wgpu::TextureDimension::D2);
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cover"),
+            size,
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut level_image = cover.clone();
+        for level in 0..levels {
+            if level > 0 {
+                let (width, height) = level_image.dimensions();
+                level_image = thumbnail(&level_image, (width / 2).max(1), (height / 2).max(1));
+            }
+            let (width, height) = level_image.dimensions();
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    mip_level: level,
+                    ..texture.as_image_copy()
+                },
+                &level_image,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("cover"),
+            layout: &self.cover_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &texture.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        })
+    }
+}
+
+fn instance(placement: &Placement, screen_height: f32) -> [f32; INSTANCE_FLOATS] {
+    let (sin, cos) = placement.rotation.to_radians().sin_cos();
+    [
+        placement.x,
+        placement.y,
+        cos,
+        sin,
+        placement.scale,
+        placement.brightness,
+        placement.alpha,
+        screen_height,
+    ]
+}
+
+fn create_target(device: &wgpu::Device, size: wgpu::Extent3d) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("carousel"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+fn create_smooth_target(device: &wgpu::Device, size: wgpu::Extent3d) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("carousel before smoothing"),
+        size,
+        mip_level_count: 1,
+        sample_count: SAMPLES,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    texture.create_view(&Default::default())
+}
+
+fn cover_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty,
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("cover"),
+        entries: &[
+            entry(
+                0,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+            entry(
+                1,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+        ],
+    })
+}
+
+/// Creates the pipeline that uses `<name>_vertex` and `<name>_fragment`.
+fn create_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    name: &str,
+    group: Option<&wgpu::BindGroupLayout>,
+) -> wgpu::RenderPipeline {
+    let groups: Vec<_> = group.into_iter().map(Some).collect();
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(name),
+        bind_group_layouts: &groups,
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(name),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(&format!("{name}_vertex")),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: (INSTANCE_FLOATS * size_of::<f32>()) as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![
+                    0 => Float32x2, 1 => Float32x2, 2 => Float32x4
+                ],
+            })],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState {
+            count: SAMPLES,
+            ..Default::default()
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(&format!("{name}_fragment")),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: FORMAT,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
