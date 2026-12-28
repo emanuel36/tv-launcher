@@ -7,16 +7,22 @@ use std::path::Path;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// Reads a file, or starts empty if it is missing. A broken one is kept with another name.
+/// Reads a file, or starts empty if it is missing. A broken one is kept with another name. It is
+/// an error if the file is there and cannot be read now.
+pub fn read<T: DeserializeOwned + Default>(file: &Path) -> io::Result<T> {
+    let text = match fs::read(file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
+        text => text?,
+    };
+    Ok(serde_json::from_slice(&text).unwrap_or_else(|_| {
+        let _ = fs::rename(file, file.with_extension("broken"));
+        T::default()
+    }))
+}
+
+/// The same, but starts empty in any case.
 pub fn load<T: DeserializeOwned + Default>(file: &Path) -> T {
-    let content = fs::read(file).ok().and_then(|text| {
-        let content = serde_json::from_slice(&text).ok();
-        if content.is_none() {
-            let _ = fs::rename(file, file.with_extension("broken"));
-        }
-        content
-    });
-    content.unwrap_or_default()
+    read(file).unwrap_or_default()
 }
 
 /// Writes to a second file first, so that a crash never leaves half of it.

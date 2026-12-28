@@ -23,6 +23,7 @@ use windows::core::{GUID, Result, w};
 
 use crate::displays::{self, Screen};
 use crate::files;
+use crate::settings_file::SettingsFile;
 use crate::sound::{self, Sound};
 
 /// Windows tells of a change several times in a row.
@@ -42,8 +43,8 @@ const CALM: Duration = Duration::from_secs(5);
 const MONITORS: GUID = GUID::from_u128(0xe6f07b5f_ee97_4a90_b076_33f57bf4eaa7);
 
 pub struct Options {
-    /// The files with the settings and with what has to be undone.
-    pub settings: PathBuf,
+    pub settings: SettingsFile,
+    /// The file with what has to be undone.
     pub before: PathBuf,
     /// Only for the proofs: hides every display while this file has a `0`.
     pub fake: Option<PathBuf>,
@@ -157,7 +158,7 @@ impl<T: Fn(News)> Worker<T> {
     fn new(options: Options, tell: T) -> Self {
         Self {
             start: Instant::now(),
-            settings: files::load(&options.settings),
+            settings: options.settings.read(),
             before: files::load(&options.before),
             sound: Sound::new().ok(),
             screens: Vec::new(),
@@ -229,7 +230,7 @@ impl<T: Fn(News)> Worker<T> {
     /// Sees which displays there are. `is_change` tells of them even if they are the same, as
     /// their size may be another.
     fn look(&mut self, is_change: bool) {
-        self.settings = files::load(&self.options.settings);
+        self.settings = self.options.settings.read();
         let screens = match visible(self.options.fake.as_ref()) {
             Ok(screens) => screens,
             Err(error) => return self.note(format!("displays unknown: {:?}", error.code())),
@@ -256,19 +257,22 @@ impl<T: Fn(News)> Worker<T> {
     }
 
     fn apply(&mut self, id: String, only_sound: bool) {
-        self.settings = files::load(&self.options.settings);
+        self.settings = self.options.settings.read();
         let now = self.now();
+        let screen = self.screens.iter().find(|it| it.display.id == id).cloned();
+        // The program that streams it takes care of its picture and sound.
+        let is_virtual = screen.as_ref().is_some_and(|it| it.display.is_virtual);
         if self.session.as_ref().is_none_or(|session| session.id != id) {
+            let finds_sound = self.settings.sound && !is_virtual;
             self.session = Some(Session {
                 id: id.clone(),
                 has_mode: false,
                 has_hdr: false,
-                finding: self.settings.sound.then_some((now + FIND_SOUND, now)),
+                finding: finds_sound.then_some((now + FIND_SOUND, now)),
                 output: None,
             });
         }
-        let screen = self.screens.iter().find(|it| it.display.id == id).cloned();
-        if let Some(screen) = screen.filter(|_| !only_sound) {
+        if let Some(screen) = screen.filter(|_| !only_sound && !is_virtual) {
             self.apply_mode(&screen);
             self.apply_hdr(&screen);
         }

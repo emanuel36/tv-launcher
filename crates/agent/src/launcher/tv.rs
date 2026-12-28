@@ -1,6 +1,5 @@
 //! The TV session in the main loop: opens and closes the interface with it.
 
-use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
@@ -10,8 +9,8 @@ use tv_core::settings::Settings;
 use tv_core::tv_session::{Action, Happened, Input, TvSession};
 
 use super::{Event, Launcher, Options, SETTINGS};
-use crate::files;
 use crate::foreground::{Asked, corner_of, fill_screen, foreground, is_full_screen, minimize};
+use crate::settings_file::SettingsFile;
 use crate::system;
 use crate::tv::{self, News, Order};
 
@@ -43,7 +42,7 @@ impl Awake {
 pub(super) struct Tv {
     orders: Sender<Order>,
     pub session: TvSession,
-    file: PathBuf,
+    file: SettingsFile,
     settings: Settings,
     active: Vec<Display>,
     mouse: MouseAway,
@@ -55,8 +54,8 @@ pub(super) struct Tv {
 
 impl Tv {
     pub fn start(options: &Options, sender: Sender<Event>) -> Self {
-        let file = options.data.join(SETTINGS);
-        let settings: Settings = files::load(&file);
+        let file = SettingsFile::new(options.data.join(SETTINGS));
+        let settings = file.read();
         // The thread tells of them later, and the interface may open before.
         let active = tv::visible(options.display.as_ref()).unwrap_or_default();
         let orders = tv::start(
@@ -86,15 +85,17 @@ impl Tv {
 
     /// Takes the displays that are in use, and remembers the new ones.
     fn meet(&mut self, active: Vec<Display>) {
-        self.settings = files::load(&self.file);
-        let mut has_new = false;
-        for display in &active {
-            has_new |= self.settings.meet(display);
-        }
-        if has_new {
-            // Otherwise, they are new again the next time.
-            let _ = files::save(&self.file, &self.settings);
-        }
+        let meet = |settings: &mut Settings| {
+            for display in &active {
+                settings.meet(display);
+            }
+        };
+        // If they cannot be saved, they are new again the next time.
+        self.settings = self.file.change(meet).unwrap_or_else(|_| {
+            let mut settings = self.file.read();
+            meet(&mut settings);
+            settings
+        });
         self.session.delay = Duration::from_secs(self.settings.delay_seconds.into());
         self.active = active;
     }

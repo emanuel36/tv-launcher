@@ -1,6 +1,9 @@
-//! Every text that the user sees, in the three languages of the launcher.
+//! Every text that the user sees, in the three languages of the launcher. The fixed ones of the
+//! settings and of the other screens are in `labels`.
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Language {
     #[default]
     English,
@@ -24,7 +27,7 @@ impl Language {
         }
     }
 
-    fn pick<T>(self, english: T, portuguese: T, spanish: T) -> T {
+    pub(crate) fn pick<T>(self, english: T, portuguese: T, spanish: T) -> T {
         match self {
             Self::English => english,
             Self::Portuguese => portuguese,

@@ -3,10 +3,11 @@ use std::path::{Path, PathBuf};
 
 use tv_agent::art::Library;
 use tv_agent::launcher::{self, Options};
+use tv_agent::settings_file::SettingsFile;
 use tv_agent::signals::{self, Signal};
 use tv_agent::store::Online;
 use tv_agent::{
-    displays, files, folder_games, prove_during_game, prove_return, prove_round_trip, prove_tv,
+    displays, folder_games, prove_during_game, prove_return, prove_round_trip, prove_tv,
     system,
 };
 use tv_core::displays::{Display, Mode};
@@ -139,8 +140,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 /// Shows the displays that Windows knows, after turning the automatic start of one on or off.
 fn displays(data: &Path, change: Option<(usize, bool)>) -> Result<(), Box<dyn Error>> {
-    let file = data.join(launcher::SETTINGS);
-    let mut settings: Settings = files::load(&file);
+    let file = SettingsFile::new(data.join(launcher::SETTINGS));
     let active: Vec<Display> = displays::active()?
         .into_iter()
         .map(|screen| screen.display)
@@ -152,15 +152,27 @@ fn displays(data: &Path, change: Option<(usize, bool)>) -> Result<(), Box<dyn Er
             name,
             ..Display::default()
         });
-    for display in active.iter().cloned().chain(others) {
-        settings.meet(&display);
-    }
+    let others: Vec<Display> = active.iter().cloned().chain(others).collect();
+    let meet = |settings: &mut Settings| {
+        for display in &others {
+            settings.meet(display);
+        }
+    };
+    let mut settings = file.read();
+    meet(&mut settings);
     if let Some((number, on)) = change {
         let known = number.checked_sub(1);
-        let known = known.and_then(|index| settings.displays.get_mut(index));
-        known.ok_or("there is no display with this number")?.auto = on;
+        let known = known.and_then(|index| settings.displays.get(index));
+        let id = known
+            .ok_or("there is no display with this number")?
+            .id
+            .clone();
         std::fs::create_dir_all(data)?;
-        files::save(&file, &settings)?;
+        settings = file.change(|settings| {
+            meet(settings);
+            let known = settings.displays.iter_mut().find(|known| known.id == id);
+            known.into_iter().for_each(|known| known.auto = on);
+        })?;
     }
     for (index, known) in settings.displays.iter().enumerate() {
         let is_active = active.iter().any(|display| display.id == known.id);
