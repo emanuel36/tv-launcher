@@ -3,22 +3,21 @@
 //! `tv-agent prove-return` copies it into three sibling folders, `launcher`, `game` and `cover`, so
 //! that each one is found by its folder, as a real game is.
 //!
-//! - `--launcher --game-seconds <n> [--respawn] [--cover]`: waits for a click, then opens a game.
-//!   After that, it opens another one each time the agent asks.
+//! - `--launcher --game-seconds <n> [--respawn] [--cover]`: opens a game on each click.
 //! - `--game --seconds <n> [--respawn]`: closes by itself. With `--respawn`, a copy starts first.
 //! - `--plain --game-seconds <n>`: stays open between the launcher and the game it opens.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 
-use tv_agent::prove_return::{FILE_NAME, NEXT_GAME};
+use tv_agent::prove_return::FILE_NAME;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_SINGLELINE,
-    DT_VCENTER, DrawTextW, EndPaint, InvalidateRect, PAINTSTRUCT, SelectObject, SetBkMode,
-    SetTextColor, TRANSPARENT,
+    DT_VCENTER, DrawTextW, EndPaint, PAINTSTRUCT, SelectObject, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
@@ -42,7 +41,6 @@ struct State {
     seconds: u32,
     respawn: bool,
     cover: bool,
-    waiting_for_click: Cell<bool>,
     cover_process: RefCell<Option<Child>>,
 }
 
@@ -76,7 +74,6 @@ fn main() -> windows::core::Result<()> {
         seconds,
         respawn: has("--respawn"),
         cover: has("--cover"),
-        waiting_for_click: Cell::new(role == Role::Launcher),
         cover_process: RefCell::new(None),
     }));
 
@@ -90,7 +87,7 @@ fn main() -> windows::core::Result<()> {
             ..Default::default()
         };
         RegisterClassW(&class);
-        // The launcher starts above everything, so that the user can see it and click it.
+        // The launcher starts above everything, so that the proof can click it.
         let above = if role == Role::Launcher {
             WS_EX_TOPMOST
         } else {
@@ -184,16 +181,11 @@ fn next_game() {
 extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
-            WM_LBUTTONDOWN => {
-                let first = with_state(|state| state.waiting_for_click.replace(false));
-                if first == Some(true) {
-                    let same_place = SWP_NOMOVE | SWP_NOSIZE;
-                    let _ = SetWindowPos(window, Some(HWND_NOTOPMOST), 0, 0, 0, 0, same_place);
-                    let _ = InvalidateRect(Some(window), None, true);
-                    next_game();
-                }
+            WM_LBUTTONDOWN if with_state(|state| state.role) == Some(Role::Launcher) => {
+                let same_place = SWP_NOMOVE | SWP_NOSIZE;
+                let _ = SetWindowPos(window, Some(HWND_NOTOPMOST), 0, 0, 0, 0, same_place);
+                next_game();
             }
-            NEXT_GAME => next_game(),
             WM_TIMER => {
                 let _ = KillTimer(Some(window), w.0);
                 match w.0 {
@@ -222,10 +214,7 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
 
 fn paint(window: HWND) {
     let text = with_state(|state| match state.role {
-        Role::Launcher if state.waiting_for_click.get() => {
-            "Click once to start, then leave the mouse and the keyboard alone"
-        }
-        Role::Launcher => "Launcher",
+        Role::Launcher => "Test running, please leave the mouse and the keyboard alone",
         Role::Game => "Game",
         Role::Plain => "Another program",
     });

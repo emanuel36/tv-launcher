@@ -8,11 +8,13 @@ const USAGE: &str =
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let [command, window, pids @ ..] = args.as_slice()
+    if let [command, window] = args.as_slice()
         && command == "bring-back"
     {
-        let pids: Result<Vec<u32>, _> = pids.iter().map(|pid| pid.parse()).collect();
-        prove_return::bring_back(window.parse()?, &pids?);
+        return prove_return::bring_back(window.parse()?);
+    }
+    if args.first().is_some_and(|command| command == "left-click") {
+        prove_return::left_click();
         return Ok(());
     }
     let value = |name: &str| {
