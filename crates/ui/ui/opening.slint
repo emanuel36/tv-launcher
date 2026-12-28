@@ -7,6 +7,8 @@ export component Opening inherits Rectangle {
     in property <image> art;
     in property <color> tone;
     in property <string> name;
+    // What happens to the game, under its name. Empty while it opens.
+    in property <string> note;
 
     property <length> u: root.width / 100;
     // The darker part behind the name.
@@ -68,9 +70,19 @@ export component Opening inherits Rectangle {
                 overflow: elide;
             }
 
+            if root.note != "": Text {
+                x: 5 * root.u;
+                y: 40.4 * root.u;
+                width: 90 * root.u;
+                horizontal-alignment: center;
+                text: root.note;
+                color: #ffffffb4;
+                font-size: 1.6 * root.u;
+            }
+
             if root.busy: Rectangle {
                 x: 42 * root.u;
-                y: 42 * root.u;
+                y: root.note == "" ? 42 * root.u : 44.4 * root.u;
                 width: 16 * root.u;
                 height: 0.35 * root.u;
                 border-radius: self.height / 2;

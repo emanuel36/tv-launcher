@@ -2,13 +2,17 @@
 
 use std::time::Duration;
 
-use crate::game::Status;
+use crate::game::{Status, Stuck};
 use crate::game_watch::{GameWatch, WatchEvent};
 
 /// How long a game may take to show a window.
 const TIME_TO_APPEAR: Duration = Duration::from_secs(60);
 /// A small window that stays this long is taken as the game, such as a launcher of its own.
 const SMALL_WINDOW: Duration = Duration::from_secs(10);
+/// How long a game may take to close when asked.
+const TIME_TO_CLOSE: Duration = Duration::from_secs(10);
+/// How long after a question of the game its end still leads to the next one.
+const TIME_TO_ANSWER: Duration = Duration::from_secs(60);
 /// A game without processes for this long has ended, and is not just restarting.
 pub const GRACE: Duration = Duration::from_secs(5);
 
@@ -41,6 +45,10 @@ pub enum Change {
 #[derive(Debug, Default)]
 pub struct Session {
     state: State,
+    /// The game to open when this one ends, and until when that still makes sense.
+    next: Option<(String, Option<Duration>)>,
+    /// The next game, once the one before it ended.
+    ready: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -57,7 +65,17 @@ enum State {
     Running {
         id: String,
         watch: GameWatch,
+        phase: Phase,
     },
+}
+
+/// What happens to a game that is running.
+#[derive(Clone, Copy, Debug)]
+enum Phase {
+    Playing,
+    /// Asked to close, since then.
+    Closing(Duration),
+    Stuck(Stuck),
 }
 
 impl Session {
@@ -78,14 +96,25 @@ impl Session {
                 timed_out: true,
                 ..
             } => Status::TimedOut(id.clone()),
-            State::Running { id, .. } => Status::Running(id.clone()),
+            State::Running { id, phase, .. } => match phase {
+                Phase::Playing => Status::Running(id.clone()),
+                Phase::Closing(_) => Status::Closing(id.clone()),
+                Phase::Stuck(stuck) => Status::Stuck(id.clone(), *stuck),
+            },
         }
     }
 
     /// Asks for a game. `now` is any clock that only moves forward.
     pub fn play(&mut self, now: Duration, id: &str) -> Play {
-        match &self.state {
-            State::Running { id: running, .. } if running == id => Play::ShowGame,
+        match &mut self.state {
+            State::Running {
+                id: running, phase, ..
+            } if running == id => {
+                // The user goes back to it, so it no longer has to close.
+                *phase = Phase::Playing;
+                self.next = None;
+                Play::ShowGame
+            }
             State::Running { .. }
             | State::Waiting {
                 timed_out: false, ..
@@ -124,6 +153,72 @@ impl Session {
         }
     }
 
+    /// The running game was asked to close, and `next` opens after it. Returns whether there is one
+    /// to close.
+    pub fn close(&mut self, now: Duration, next: Option<String>) -> bool {
+        match &mut self.state {
+            State::Running { phase, .. } if !matches!(phase, Phase::Closing(_)) => {
+                *phase = Phase::Closing(now);
+                self.next = next.map(|id| (id, None));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The game asks something in a window of its own, so it is up to the user now.
+    pub fn asked(&mut self, now: Duration) {
+        self.set_phase(Phase::Playing);
+        if let Some((_, until)) = &mut self.next {
+            *until = Some(now + TIME_TO_ANSWER);
+        }
+    }
+
+    /// Returns whether the game just took too long to close. `frozen` is whether it stopped
+    /// answering Windows.
+    pub fn check_stuck(&mut self, now: Duration, frozen: bool) -> bool {
+        let State::Running { phase, .. } = &mut self.state else {
+            return false;
+        };
+        let Phase::Closing(since) = *phase else {
+            return false;
+        };
+        let is_late = now.saturating_sub(since) >= TIME_TO_CLOSE;
+        if is_late {
+            *phase = Phase::Stuck(if frozen {
+                Stuck::Frozen
+            } else {
+                Stuck::StillOpen
+            });
+        }
+        is_late
+    }
+
+    pub fn keep_waiting(&mut self, now: Duration) {
+        self.set_phase(Phase::Closing(now));
+    }
+
+    /// Windows does not allow ending the game.
+    pub fn deny(&mut self) {
+        self.set_phase(Phase::Stuck(Stuck::Denied));
+    }
+
+    /// Leaves out the game that would open after this one.
+    pub fn forget_next(&mut self) {
+        self.next = None;
+    }
+
+    /// The game to open now that the one before it ended. Given only once.
+    pub fn take_next(&mut self) -> Option<String> {
+        self.ready.take()
+    }
+
+    fn set_phase(&mut self, new: Phase) {
+        if let State::Running { phase, .. } = &mut self.state {
+            *phase = new;
+        }
+    }
+
     /// Takes what is seen of the game now: whether it has a process, and its window.
     pub fn update(&mut self, now: Duration, alive: bool, window: Window) -> Option<Change> {
         match &mut self.state {
@@ -147,6 +242,7 @@ impl Session {
                     self.state = State::Running {
                         id: std::mem::take(id),
                         watch,
+                        phase: Phase::Playing,
                     };
                     return Some(Change::Appeared);
                 }
@@ -159,6 +255,10 @@ impl Session {
                     return None;
                 }
                 self.state = State::Idle;
+                let next = self.next.take();
+                self.ready = next
+                    .filter(|(_, until)| until.is_none_or(|until| now <= until))
+                    .map(|(id, _)| id);
                 Some(Change::Ended)
             }
         }
@@ -291,5 +391,100 @@ mod tests {
         assert_eq!(session.play(s(70), "a"), Play::Open);
         assert_eq!(session.update(s(129), false, Window::None), None);
         assert_eq!(session.update(s(130), false, Window::None), Some(TimedOut));
+    }
+
+    /// Ends the running game from this second on, and returns the game that comes next.
+    fn next_after_the_end(session: &mut Session, from: u64) -> Option<String> {
+        assert_eq!(session.update(s(from), false, Window::None), None);
+        assert_eq!(session.take_next(), None);
+        assert_eq!(
+            session.update(s(from + 5), false, Window::None),
+            Some(Ended)
+        );
+        session.take_next()
+    }
+
+    #[test]
+    fn ten_seconds_to_close() {
+        for (frozen, stuck) in [(true, Stuck::Frozen), (false, Stuck::StillOpen)] {
+            let mut session = running();
+            assert!(session.close(s(20), None));
+            assert_eq!(session.status(), Status::Closing("a".into()));
+            assert!(!session.check_stuck(s(29), frozen));
+            assert!(session.check_stuck(s(30), frozen));
+            assert_eq!(session.status(), Status::Stuck("a".into(), stuck));
+            assert!(!session.check_stuck(s(50), frozen));
+        }
+    }
+
+    #[test]
+    fn waiting_more_starts_again() {
+        let mut session = running();
+        session.close(s(20), None);
+        session.check_stuck(s(30), true);
+        session.keep_waiting(s(33));
+        assert_eq!(session.status(), Status::Closing("a".into()));
+        assert!(!session.check_stuck(s(42), true));
+        assert!(session.check_stuck(s(43), true));
+    }
+
+    #[test]
+    fn the_end_counts_while_closing_or_stuck() {
+        let mut session = running();
+        session.close(s(20), None);
+        assert_eq!(next_after_the_end(&mut session, 21), None);
+        assert_eq!(session.status(), Status::Idle);
+        let mut session = running();
+        session.close(s(20), None);
+        session.check_stuck(s(30), false);
+        session.deny();
+        assert_eq!(session.status(), Status::Stuck("a".into(), Stuck::Denied));
+        assert_eq!(next_after_the_end(&mut session, 40), None);
+    }
+
+    #[test]
+    fn the_next_game_waits_for_the_end() {
+        let mut session = running();
+        session.close(s(20), Some("b".into()));
+        assert_eq!(next_after_the_end(&mut session, 22), Some("b".into()));
+        assert_eq!(session.take_next(), None);
+    }
+
+    #[test]
+    fn the_next_game_is_forgotten() {
+        let asked = || {
+            let mut session = running();
+            session.close(s(20), Some("b".into()));
+            session.asked(s(21));
+            assert_eq!(session.status(), Status::Running("a".into()));
+            session
+        };
+        // Yes, soon after the question.
+        assert_eq!(next_after_the_end(&mut asked(), 41), Some("b".into()));
+        // No, and the game went on.
+        assert_eq!(next_after_the_end(&mut asked(), 82), None);
+        let mut session = asked();
+        session.forget_next();
+        assert_eq!(next_after_the_end(&mut session, 41), None);
+    }
+
+    #[test]
+    fn seeing_a_stuck_game_resumes_it() {
+        let mut session = running();
+        session.close(s(20), Some("b".into()));
+        session.check_stuck(s(30), false);
+        assert_eq!(session.play(s(31), "b"), Play::Busy);
+        assert_eq!(session.play(s(31), "a"), Play::ShowGame);
+        assert_eq!(session.status(), Status::Running("a".into()));
+        assert_eq!(next_after_the_end(&mut session, 32), None);
+    }
+
+    #[test]
+    fn nothing_to_close() {
+        assert!(!Session::new().close(s(1), None));
+        assert!(!opening().close(s(1), None));
+        let mut session = running();
+        assert!(session.close(s(20), None));
+        assert!(!session.close(s(21), None));
     }
 }

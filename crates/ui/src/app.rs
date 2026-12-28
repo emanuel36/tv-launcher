@@ -133,6 +133,17 @@ impl App {
         answer
     }
 
+    /// The Xbox button, or Menu and View. Returns what to tell the agent.
+    pub fn call(&mut self) -> Option<FromUi> {
+        let answer = self.screens.call();
+        if self.navigation.selected() != self.screens.selected() {
+            self.jump();
+        }
+        self.wait_for_rest();
+        self.show();
+        answer
+    }
+
     /// Takes a message of the agent about the games or the controller.
     pub fn receive(&mut self, message: ToUi) {
         match &message {
@@ -375,7 +386,15 @@ impl App {
         let say = |what: &Text| SharedString::from(text(self.language, what));
         let screen = match self.screens.view() {
             View::Home => Screen::Home,
-            View::Opening(_) => Screen::Opening,
+            View::Opening(_) => {
+                window.set_opening_note(SharedString::default());
+                Screen::Opening
+            }
+            View::Closing(_) => {
+                window.set_opening_note(say(&Text::ClosingGame));
+                self.motion.art.jump(1.0);
+                Screen::Opening
+            }
             View::Menu {
                 title,
                 body,
@@ -407,7 +426,10 @@ impl App {
         }
         window.window().request_redraw();
         window.set_screen(screen);
-        window.set_busy(matches!(self.screens.status(), Status::Opening(_)));
+        window.set_busy(matches!(
+            self.screens.status(),
+            Status::Opening(_) | Status::Closing(_)
+        ));
         window.set_hint_play(say(&self.screens.hint()));
         window.set_hint_exit(say(&Text::PowerOrExit));
     }

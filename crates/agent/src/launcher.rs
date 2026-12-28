@@ -259,6 +259,10 @@ impl Launcher {
                         self.send(&ToUi::Status(self.session.status()));
                     }
                 }
+                // Not possible yet, so the interface goes back to the real state.
+                FromUi::Close | FromUi::Switch(_) | FromUi::KeepWaiting | FromUi::ForceClose => {
+                    self.send(&ToUi::Status(self.session.status()));
+                }
                 FromUi::Exit => {
                     if let Some(game) = self.current.take() {
                         self.save_time(&game, self.now());
@@ -388,7 +392,7 @@ impl Launcher {
     fn insist(&mut self) {
         match self.session.status() {
             Status::Idle | Status::TimedOut(_) => self.bring_ui(),
-            Status::Opening(_) | Status::Running(_) => self.tries = 0,
+            _ => self.tries = 0,
         }
     }
 
