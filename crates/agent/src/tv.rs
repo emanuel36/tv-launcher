@@ -1,5 +1,5 @@
-//! The thread that watches the displays, and prepares a TV for the launcher and undoes it. All of it
-//! may take seconds.
+//! The thread that watches the displays, and prepares a TV for the launcher and undoes it. All of
+//! it may take seconds.
 
 use std::cell::RefCell;
 use std::fs;

@@ -13,6 +13,7 @@ pub mod processes;
 pub mod prove_during_game;
 pub mod prove_return;
 pub mod prove_round_trip;
+pub mod prove_tv;
 pub mod signals;
 pub mod sound;
 pub mod store;

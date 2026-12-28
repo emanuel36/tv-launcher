@@ -1,7 +1,6 @@
 //! The launcher itself: keeps the interface open, reads the controller, opens games and brings the
 //! interface back when they close, or when the user calls it.
 
-use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt::Display;
 use std::fs::{self, File};
@@ -25,12 +24,13 @@ use tv_core::tv_session::Happened;
 use windows::Win32::Foundation::HWND;
 
 use self::game::{Current, Release, Splash};
+use self::restarts::Restarts;
 use self::tv::{Awake, Tv};
 use crate::art::{Library, Prepared};
 use crate::closing::Closing;
 use crate::folder_games;
 use crate::foreground::{
-    Asked, Attempt, bring_to_front, foreground, is_full_screen, main_window, process_of, restore,
+    Asked, Attempt, bring_to_front, foreground, is_full_screen, process_of, restore, window_of_ui,
 };
 use crate::pad_source::{PadFile, PadSource};
 use crate::played::Played;
@@ -42,6 +42,7 @@ use crate::tv::News;
 use crate::xinput::XInput;
 
 mod game;
+mod restarts;
 mod tv;
 
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -81,32 +82,6 @@ pub struct Options {
     pub display: Option<PathBuf>,
     /// Used instead of the best mode of a chosen display.
     pub mode: Option<Mode>,
-}
-
-/// Limits how often the interface is opened again after it closes by itself.
-#[derive(Debug, Default)]
-pub struct Restarts(VecDeque<Duration>);
-
-impl Restarts {
-    const MOST: usize = 3;
-    const PERIOD: Duration = Duration::from_secs(60);
-
-    /// Whether it can be opened once more, and counts it if so. `now` is any clock that only moves
-    /// forward.
-    pub fn allow(&mut self, now: Duration) -> bool {
-        while self
-            .0
-            .front()
-            .is_some_and(|first| now.saturating_sub(*first) >= Self::PERIOD)
-        {
-            self.0.pop_front();
-        }
-        let allowed = self.0.len() < Self::MOST;
-        if allowed {
-            self.0.push_back(now);
-        }
-        allowed
-    }
 }
 
 /// What reaches the main loop from other threads.
@@ -300,6 +275,8 @@ impl Launcher {
                 // The user may still hold a button of the game that closed.
                 self.pads.ignore_held();
                 self.ignore_mouse();
+                // Only here, as it is still in front for a moment after it is minimized.
+                self.tv.is_away = false;
                 if matches!(self.session.status(), Status::Running(_)) {
                     self.is_back = true;
                     self.next_watch = self.now();
@@ -474,7 +451,7 @@ impl Launcher {
     }
 
     fn ui_window(&self) -> Option<HWND> {
-        main_window(&[self.ui.as_ref()?.process.id()])
+        window_of_ui(self.ui.as_ref()?.process.id())
     }
 
     fn is_ui_in_front(&self) -> bool {
@@ -693,19 +670,4 @@ fn prepare_art(library: Library, sender: Sender<Event>) -> Sender<Vec<(Game, Vec
 pub fn data_folder() -> Outcome<PathBuf> {
     let base = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
     Ok(Path::new(&base).join("tv-launcher"))
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn gives_up_after_three_restarts_in_a_minute() {
-        let mut restarts = Restarts::default();
-        let mut allow = |seconds| restarts.allow(Duration::from_secs(seconds));
-        assert!([0, 10, 20].into_iter().all(&mut allow));
-        assert!(!allow(30));
-        // The first one was more than a minute ago.
-        assert!(allow(61));
-        assert!(!allow(62));
-    }
 }

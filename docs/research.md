@@ -85,5 +85,9 @@ it.
 
 - **Sound output:** the undocumented `IPolicyConfig`; may break.
 - **HDR:** `DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE`, barely documented.
-- **Refresh rate:** `ChangeDisplaySettingsEx`; `CDS_FULLSCREEN` makes it temporary.
+- **Refresh rate:** `ChangeDisplaySettingsEx`; `CDS_FULLSCREEN` makes it temporary. Windows undoes
+  it by itself when the program ends, even if it crashes *(measured here)*.
+- **Sound of a display:** both have the same `PKEY_Device_ContainerId` *(measured here)*.
+- **Screen on:** Windows does not count the controller. `SetThreadExecutionState` with
+  `ES_DISPLAY_REQUIRED` starts its countdown again *(measured here)*.
 - **Sleep:** `SetSuspendState`.

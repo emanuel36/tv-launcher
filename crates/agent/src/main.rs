@@ -6,7 +6,8 @@ use tv_agent::launcher::{self, Options};
 use tv_agent::signals::{self, Signal};
 use tv_agent::store::Online;
 use tv_agent::{
-    displays, files, folder_games, prove_during_game, prove_return, prove_round_trip, system,
+    displays, files, folder_games, prove_during_game, prove_return, prove_round_trip, prove_tv,
+    system,
 };
 use tv_core::displays::{Display, Mode};
 use tv_core::settings::Settings;
@@ -24,7 +25,9 @@ tv-agent prove-during-game --case <tap|other|full-screen|exit|close|asks|ignores
 switch-no|switch-stuck|gap|freezes|crashes|steam-window> --runs <n> --log <file>
 tv-agent prove-during-game --case real --game <id> --log <file>
 tv-agent prove-during-game --case big-picture --log <file>
-tv-agent prove-round-trip --case real --game steam-<id> --log <file>";
+tv-agent prove-round-trip --case real --game steam-<id> --log <file>
+tv-agent prove-tv --case <off|connect|exit|blink|leave|game|game-mode|game-first|crash|mouse|\
+awake> --runs <n> --log <file>";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -82,7 +85,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             pad: folder("--pad"),
             background: args.iter().any(|arg| arg == "--background"),
             display: folder("--display"),
-            mode: value("--mode").map(mode).transpose()?,
+            mode: value("--mode")
+                .map(|it| Mode::parse(it).ok_or(USAGE))
+                .transpose()?,
             offline: args.iter().any(|arg| arg == "--offline"),
             log: folder("--log").unwrap_or_else(|| data.join("agent.log")),
             data,
@@ -119,6 +124,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let case = prove_during_game::Case::parse(case).ok_or(USAGE)?;
         return prove_during_game::run(case, runs, log);
     }
+    if command == "prove-tv" {
+        let case = prove_tv::Case::parse(case).ok_or(USAGE)?;
+        return prove_tv::run(case, runs, log);
+    }
     let return_case = prove_return::Case::parse(case);
     let trip_case = prove_round_trip::Case::parse(case);
     match (command.as_str(), return_case, trip_case) {
@@ -126,17 +135,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("prove-round-trip", _, Some(case)) => prove_round_trip::run(case, runs, log),
         _ => Err(USAGE.into()),
     }
-}
-
-/// Reads a mode written as `1920x1080@60`.
-fn mode(text: &str) -> Result<Mode, Box<dyn Error>> {
-    let (size, hz) = text.split_once('@').ok_or(USAGE)?;
-    let (width, height) = size.split_once('x').ok_or(USAGE)?;
-    Ok(Mode {
-        width: width.parse()?,
-        height: height.parse()?,
-        hz: hz.parse()?,
-    })
 }
 
 /// Shows the displays that Windows knows, after turning the automatic start of one on or off.

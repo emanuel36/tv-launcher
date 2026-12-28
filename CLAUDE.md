@@ -13,10 +13,12 @@ it, and it opens by itself on the displays the user chose. `tv-launcher` is a wo
 
 ## Status
 
-Phases 1 to 4 of `docs/superpowers/plans/2026-12-28-roadmap.md` are done: the launcher lists the
+Phases 1 to 5 of `docs/superpowers/plans/2026-12-28-roadmap.md` are done: the launcher lists the
 installed games with their art, opens one, comes over it when called, closes it and changes to
-another. Tried with fake games and with the user's four games, with a simulated controller. The TV
-and the real controller have not been tried with it. Next: write the plan of phase 5, then its code.
+another. It opens by itself on the chosen displays, with their best picture and the sound there, and
+undoes it afterwards. Tried with fake games and with the user's four games, with a simulated
+controller and with the monitor as the TV. The TV and the real controller have not been tried with
+it. Next: the plan of phase 6, then its code.
 
 - `crates/core`: logic without Windows calls. `crates/agent`: background process. `crates/ui`:
   interface.
@@ -32,6 +34,11 @@ and the real controller have not been tried with it. Next: write the plan of pha
 - `tv-agent prove-during-game --case <case> --runs <n> --log <file>`, in release, proves what the
   controller does during a game. `tv-agent help` shows the cases. The case `real` opens a game of
   this PC, so ask the user first.
+- `tv-agent displays [--auto <number> <on|off>]` lists the displays, and chooses where the launcher
+  opens by itself. `tv-agent --background` starts it without showing anything.
+- `tv-agent prove-tv --case <case> --runs <n> --log <file>`, in release, proves the TV session with
+  the monitor as the TV. It takes the screen and changes the mode and the sound, which it puts back.
+  The case `awake` also changes the time to turn the screen off.
 - `tv-ui --bench <seconds> --games <n> --size 3840x2160 --log <file>`, in release, repeats the 4K
   measurement.
 - The user does not want tests that need them to click or to use the controller.

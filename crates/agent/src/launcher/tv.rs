@@ -48,7 +48,7 @@ pub(super) struct Tv {
     active: Vec<Display>,
     mouse: MouseAway,
     /// The mouse minimized the interface, so any button brings it back.
-    is_away: bool,
+    pub is_away: bool,
 }
 
 impl Tv {
@@ -170,9 +170,6 @@ impl Launcher {
 
     /// Takes the interface out of the way of whoever uses the mouse on the TV.
     pub(super) fn follow_mouse(&mut self, in_front: bool) {
-        if in_front {
-            self.tv.is_away = false;
-        }
         let is_wanted = in_front
             && self.tv.settings.mouse
             && self.tv.session.display().is_some()

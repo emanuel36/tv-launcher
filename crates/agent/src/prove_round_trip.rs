@@ -199,6 +199,32 @@ impl Stage {
         })
     }
 
+    /// Ends the agent as if it had crashed.
+    pub fn end_agent(&mut self) -> Outcome<()> {
+        self.log("the agent crashes")?;
+        self.agent.kill()?;
+        self.agent.wait()?;
+        Ok(())
+    }
+
+    pub fn start_again(&mut self, command: &mut Command) -> Outcome<()> {
+        self.log("the agent starts")?;
+        self.agent = command.spawn()?;
+        Ok(())
+    }
+
+    /// Whether the agent ends by itself.
+    pub fn is_over(&mut self, limit: Duration) -> Outcome<bool> {
+        let start = Instant::now();
+        while self.agent.try_wait()?.is_none() {
+            if start.elapsed() > limit {
+                return Ok(false);
+            }
+            sleep(POLL);
+        }
+        Ok(true)
+    }
+
     pub fn log(&mut self, text: &str) -> Outcome<()> {
         let now = self.start.elapsed().as_secs_f32();
         writeln!(self.log, "{now:8.3} {text}")?;

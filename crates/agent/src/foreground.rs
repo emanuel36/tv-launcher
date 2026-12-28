@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST,
     HWND_TOPMOST, IsIconic, IsWindowVisible, SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
-    ShowWindowAsync, WINDOWPLACEMENT, WS_CAPTION, WS_EX_TOPMOST,
+    ShowWindowAsync, WINDOWPLACEMENT, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::BOOL;
 
@@ -217,6 +217,16 @@ pub fn main_window(pids: &[u32]) -> Option<HWND> {
     windows_of(pids)
         .into_iter()
         .max_by_key(|window| area(*window))
+}
+
+/// The window of the interface, once it is visible. The library that draws it has a small one of
+/// its own, which is not to be moved.
+pub fn window_of_ui(pid: u32) -> Option<HWND> {
+    let is_tool = |window: HWND| {
+        let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32;
+        style & WS_EX_TOOLWINDOW.0 != 0
+    };
+    windows_of(&[pid]).into_iter().find(|it| !is_tool(*it))
 }
 
 /// The visible windows of a group of processes.

@@ -50,8 +50,8 @@ pub fn pointer() -> Option<(i32, i32)> {
     Some((point.x, point.y))
 }
 
-/// Tells Windows that someone is here, as it does not count the controller. The screen then stays on
-/// for as long as after a press of a key.
+/// Tells Windows that someone is here, as it does not count the controller. The screen then stays
+/// on for as long as after a press of a key.
 pub fn keep_awake() {
     unsafe { SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) };
 }

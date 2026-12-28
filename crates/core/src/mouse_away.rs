@@ -14,8 +14,8 @@ pub struct MouseAway {
 }
 
 impl MouseAway {
-    /// Takes the place of the pointer and returns whether it was just moved on purpose. `now` is any
-    /// clock that only moves forward.
+    /// Takes the place of the pointer and returns whether it was just moved on purpose. `now` is
+    /// any clock that only moves forward.
     pub fn update(&mut self, now: Duration, position: (i32, i32)) -> bool {
         if now < self.ignored {
             self.recent.clear();

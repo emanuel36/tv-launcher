@@ -19,6 +19,19 @@ pub struct Mode {
     pub hz: u32,
 }
 
+impl Mode {
+    /// Reads one written as `1920x1080@60`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (size, hz) = text.split_once('@')?;
+        let (width, height) = size.split_once('x')?;
+        Some(Self {
+            width: width.parse().ok()?,
+            height: height.parse().ok()?,
+            hz: hz.parse().ok()?,
+        })
+    }
+}
+
 /// The highest rate at the native size, if the display has it.
 pub fn best(modes: &[Mode], native: (u32, u32)) -> Option<Mode> {
     modes
@@ -56,6 +69,14 @@ mod tests {
         ];
         assert_eq!(best(&modes, (3840, 2160)), Some(mode(3840, 2160, 60)));
         assert_eq!(best(&modes, (2560, 1440)), None);
+    }
+
+    #[test]
+    fn reads_a_mode() {
+        assert_eq!(Mode::parse("1920x1080@60"), Some(mode(1920, 1080, 60)));
+        for text in ["", "1920x1080", "1920@60", "1920xa@60"] {
+            assert_eq!(Mode::parse(text), None);
+        }
     }
 
     #[test]

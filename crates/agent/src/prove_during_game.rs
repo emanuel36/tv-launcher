@@ -325,7 +325,7 @@ impl RealGame<'_> {
 }
 
 /// Holds these buttons of the controller of the proof for a while.
-fn hold(pad: &Path, buttons: u16, time: Duration) -> Outcome<()> {
+pub(crate) fn hold(pad: &Path, buttons: u16, time: Duration) -> Outcome<()> {
     fs::write(pad, format!("{buttons:04x}"))?;
     sleep(time);
     fs::write(pad, "0000")?;
@@ -750,7 +750,7 @@ impl Proof {
 /// Width of the window where the fake game asks something.
 pub const QUESTION_WIDTH: i32 = 640;
 
-fn is_ui_in_front(stage: &Stage) -> Outcome<bool> {
+pub(crate) fn is_ui_in_front(stage: &Stage) -> Outcome<bool> {
     let ui = stage.ui()?;
     Ok(ui.is_some() && ui == Some(process_of(foreground())))
 }

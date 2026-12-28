@@ -10,6 +10,7 @@
 //!   something in a window of its own if there is a `question.txt` next to it. With a `window.txt`,
 //!   it shows a window for 3 s first.
 //! - `--game --small <n> --seconds <n>`: a small window first, then the game in another process.
+//! - `--game --mode <width>x<height>@<hz>`: changes the mode of the display while it is open.
 //! - `--game --confirm-close | --ignore-close | --hang`: what it does when asked to close.
 //! - `--launcher --game-seconds <n> [--respawn] [--cover]`: opens a game on each click.
 //! - `--game --seconds <n> [--respawn]`: closes by itself. With `--respawn`, a copy starts first.
@@ -24,12 +25,14 @@ use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::Duration;
 
+use tv_agent::displays;
 use tv_agent::prove_during_game::{
     ANSWER_NO, ANSWER_YES, FREEZE, HIDDEN, HIDE, KEYS, OPEN_FULL_SCREEN, OPEN_WINDOW,
     QUESTION_WIDTH, STEAM_WINDOW,
 };
 use tv_agent::prove_return::FILE_NAME;
 use tv_agent::prove_round_trip::{COVER, QUESTION, STEAM_GAME};
+use tv_core::displays::Mode;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_SINGLELINE,
@@ -116,6 +119,12 @@ fn main() -> windows::core::Result<()> {
     } else {
         (Role::Launcher, 0x0040_2010)
     };
+    let mode = args.iter().position(|arg| arg == "--mode");
+    let mode = mode.and_then(|at| Mode::parse(args.get(at + 1)?));
+    if let Some((mode, screen)) = mode.zip(displays::active()?.first()) {
+        // Windows undoes it when this program ends.
+        screen.set_mode(mode)?;
+    }
     let seconds = number("--seconds")
         .or(number("--game-seconds"))
         .unwrap_or(2);
