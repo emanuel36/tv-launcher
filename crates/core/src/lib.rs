@@ -7,5 +7,7 @@ pub mod game_watch;
 pub mod gesture;
 pub mod names;
 pub mod navigation;
+pub mod pad_input;
+pub mod session;
 pub mod steam;
 pub mod vdf;
