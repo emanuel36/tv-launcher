@@ -5,7 +5,7 @@ use tv_agent::art::Library;
 use tv_agent::launcher::{self, Options};
 use tv_agent::signals::{self, Signal};
 use tv_agent::store::Online;
-use tv_agent::{folder_games, prove_return, prove_round_trip, system};
+use tv_agent::{folder_games, prove_during_game, prove_return, prove_round_trip, system};
 use tv_core::steam;
 
 const USAGE: &str = "\
@@ -15,6 +15,8 @@ tv-agent --quit
 tv-agent list [--art]
 tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>
 tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash|timeout|resume> --runs <n> --log <file>
+tv-agent prove-during-game --case <tap|other|full-screen|exit|close|asks|ignores|hangs|switch|\
+switch-no|steam-window> --runs <n> --log <file>
 tv-agent prove-round-trip --case real --game steam-<id> --log <file>";
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -77,6 +79,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err(USAGE.into());
     };
     let log = Path::new(log);
+    if command == "prove-during-game" {
+        let case = prove_during_game::Case::parse(case).ok_or(USAGE)?;
+        return prove_during_game::run(case, runs, log);
+    }
     let return_case = prove_return::Case::parse(case);
     let trip_case = prove_round_trip::Case::parse(case);
     match (command.as_str(), return_case, trip_case) {

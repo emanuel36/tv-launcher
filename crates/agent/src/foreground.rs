@@ -198,12 +198,17 @@ pub fn main_window(pids: &[u32]) -> Option<HWND> {
 
 /// The visible windows of a group of processes.
 pub fn windows_of(pids: &[u32]) -> Vec<HWND> {
+    let mut windows = all_windows();
+    windows.retain(|window| pids.contains(&process_of(*window)));
+    windows
+}
+
+/// Every visible window, from the one on top to the one at the bottom.
+pub fn all_windows() -> Vec<HWND> {
     let mut windows: Vec<HWND> = Vec::new();
     // Enumeration only fails if the callback stops it, and it never does.
     let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut windows as isize)) };
-    windows.retain(|window| {
-        pids.contains(&process_of(*window)) && unsafe { IsWindowVisible(*window) }.as_bool()
-    });
+    windows.retain(|window| unsafe { IsWindowVisible(*window) }.as_bool());
     windows
 }
 

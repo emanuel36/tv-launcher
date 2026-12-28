@@ -8,6 +8,7 @@ pub mod launcher;
 pub mod pad_source;
 pub mod played;
 pub mod processes;
+pub mod prove_during_game;
 pub mod prove_return;
 pub mod prove_round_trip;
 pub mod signals;

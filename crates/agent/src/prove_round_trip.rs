@@ -30,6 +30,8 @@ use crate::system;
 /// Where the game of the fake Steam is, from its folder.
 pub const STEAM_GAME: &str = r"steamapps\common\Fake Steam Game";
 const FOLDER_GAME: &str = "Fake Folder Game";
+/// The folder of the program that covers a game.
+pub const COVER: &str = "cover";
 /// While this file is next to the fake Steam, it asks something instead of opening the game, once.
 pub const QUESTION: &str = "question.txt";
 
@@ -126,11 +128,11 @@ pub fn press_key(key: u16, pid: u32) {
 }
 
 /// The agent, with its folders. It is ended when this goes out of scope.
-struct Stage {
+pub(crate) struct Stage {
     case: Case,
     agent: Child,
     programs: PathBuf,
-    game: PathBuf,
+    pub game: PathBuf,
     data: PathBuf,
     start: Instant,
     log: File,
@@ -138,43 +140,23 @@ struct Stage {
 
 impl Stage {
     fn open(case: Case, log: &Path) -> Outcome<Self> {
-        let (build, root) = new_folder()?;
-        let (steam, games) = (root.join("steam"), root.join("games"));
-        let folder_game = games.join(FOLDER_GAME);
-        for folder in [&folder_game, &steam.join(STEAM_GAME)] {
-            fs::create_dir_all(folder)?;
-        }
-        let fake = build.join("examples").join("fake_window.exe");
-        fs::copy(&fake, steam.join("steam.exe"))?;
         let args = match case {
             Case::Slow => "--game --small 3 --seconds 4",
             Case::Resume => "--game --seconds 8",
             _ => "--game --seconds 4",
         };
-        for game in [&folder_game, &steam.join(STEAM_GAME)] {
-            fs::copy(&fake, game.join(FILE_NAME))?;
-            fs::write(game.join("args.txt"), args)?;
-        }
-        fs::write(
-            steam.join(r"steamapps\appmanifest_10.acf"),
-            "\"AppState\" { \"appid\" \"10\" \"name\" \"Fake Steam Game\" \"StateFlags\" \"4\" \
-             \"installdir\" \"Fake Steam Game\" }",
-        )?;
-
-        let mut command = agent(&root);
-        command.arg("--steam").arg(&steam);
-        command.arg("--games").arg(&games);
+        let (root, [steam_game, folder_game], mut command) = fakes(args)?;
         if case != Case::Folder {
             command.args(["--only", "steam-10"]);
         }
         let game = if case == Case::Folder {
             // Only this one is left, whatever the drive is.
-            fs::remove_file(steam.join(r"steamapps\appmanifest_10.acf"))?;
+            fs::remove_file(root.join(r"steam\steamapps\appmanifest_10.acf"))?;
             folder_game
         } else {
-            steam.join(STEAM_GAME)
+            steam_game
         };
-        Self::start(case, command.arg("--offline"), &root, &game, log)
+        Self::start(case, &mut command, &root, &game, log)
     }
 
     /// The same with a game of the Steam of this PC.
@@ -197,7 +179,7 @@ impl Stage {
         )
     }
 
-    fn start(
+    pub fn start(
         case: Case,
         command: &mut Command,
         root: &Path,
@@ -215,7 +197,7 @@ impl Stage {
         })
     }
 
-    fn log(&mut self, text: &str) -> Outcome<()> {
+    pub fn log(&mut self, text: &str) -> Outcome<()> {
         let now = self.start.elapsed().as_secs_f32();
         writeln!(self.log, "{now:8.3} {text}")?;
         Ok(())
@@ -376,17 +358,27 @@ impl Stage {
     }
 
     /// The time played that the agent saved.
-    fn played(&self) -> String {
+    pub fn played(&self) -> String {
         fs::read_to_string(self.data.join("played.json")).unwrap_or_default()
     }
 
+    /// What the agent wrote until now.
+    pub fn agent_log(&self) -> String {
+        fs::read_to_string(self.data.join("agent.log")).unwrap_or_default()
+    }
+
+    /// The processes of the program that covers the game.
+    pub fn cover_pids(&self) -> Outcome<Vec<u32>> {
+        Ok(pids_in_folder(&self.programs.with_file_name(COVER))?)
+    }
+
     /// The process of the interface, which is the only other one in the folder of the agent.
-    fn ui(&self) -> Outcome<Option<u32>> {
+    pub fn ui(&self) -> Outcome<Option<u32>> {
         let pids = pids_in_folder(&self.programs)?;
         Ok(pids.into_iter().find(|pid| *pid != self.agent.id()))
     }
 
-    fn wait_for_ui(&mut self) -> Outcome<u32> {
+    pub fn wait_for_ui(&mut self) -> Outcome<u32> {
         let in_front = |stage: &Self| Ok(stage.ui()? == Some(process_of(foreground())));
         if !self.wait_until(START, in_front)? {
             return Err("the interface is not in front".into());
@@ -394,12 +386,12 @@ impl Stage {
         Ok(self.ui()?.ok_or("the interface closed")?)
     }
 
-    fn game_pids(&self) -> Outcome<Vec<u32>> {
+    pub fn game_pids(&self) -> Outcome<Vec<u32>> {
         Ok(pids_in_folder(&self.game)?)
     }
 
     /// Whether the large window of the game is in front.
-    fn is_game_in_front(&self) -> Outcome<bool> {
+    pub fn is_game_in_front(&self) -> Outcome<bool> {
         let front = foreground();
         let (size, screen) = size_on_screen(front);
         Ok(size == screen && self.game_pids()?.contains(&process_of(front)))
@@ -413,7 +405,7 @@ impl Stage {
         Ok(())
     }
 
-    fn wait_until(
+    pub fn wait_until(
         &mut self,
         limit: Duration,
         done: impl Fn(&Self) -> Outcome<bool>,
@@ -448,6 +440,32 @@ impl Drop for Stage {
     }
 }
 
+/// Prepares a fake Steam with a game, a game without a store and the program that covers them.
+/// Returns the folder of the proof, those of both games and the agent, ready to start.
+pub(crate) fn fakes(game_args: &str) -> Outcome<(PathBuf, [PathBuf; 2], Command)> {
+    let (build, root) = new_folder()?;
+    let (steam, games) = (root.join("steam"), root.join("games"));
+    let both = [steam.join(STEAM_GAME), games.join(FOLDER_GAME)];
+    let fake = build.join("examples").join("fake_window.exe");
+    for folder in both.iter().chain([&root.join(COVER)]) {
+        fs::create_dir_all(folder)?;
+        fs::copy(&fake, folder.join(FILE_NAME))?;
+    }
+    fs::copy(&fake, steam.join("steam.exe"))?;
+    for game in &both {
+        fs::write(game.join("args.txt"), game_args)?;
+    }
+    fs::write(
+        steam.join(r"steamapps\appmanifest_10.acf"),
+        "\"AppState\" { \"appid\" \"10\" \"name\" \"Fake Steam Game\" \"StateFlags\" \"4\" \
+         \"installdir\" \"Fake Steam Game\" }",
+    )?;
+    let mut command = agent(&root);
+    command.arg("--steam").arg(&steam);
+    command.arg("--games").arg(&games).arg("--offline");
+    Ok((root, both.map(|game| real_path(&game)), command))
+}
+
 /// Creates the folder of the proof, with copies of both programs, and returns the folder where they
 /// were built and the new one.
 fn new_folder() -> Outcome<(PathBuf, PathBuf)> {
@@ -476,8 +494,8 @@ fn minimize(window: HWND) {
     let _ = unsafe { ShowWindowAsync(window, SW_MINIMIZE) };
 }
 
-/// Ends the interface that this proof opened, as if it had crashed.
-fn end(pid: u32) -> Outcome<()> {
+/// Ends a process that a proof opened, as if it had crashed.
+pub(crate) fn end(pid: u32) -> Outcome<()> {
     unsafe {
         let process = OpenProcess(PROCESS_TERMINATE, false, pid)?;
         let ended = TerminateProcess(process, 1);
