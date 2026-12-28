@@ -1,0 +1,149 @@
+//! Brings a window to the front, which Windows only allows in some cases.
+
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+    VIRTUAL_KEY,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+};
+use windows::core::BOOL;
+
+/// How long Windows has to obey before the next method is tried.
+const PATIENCE: Duration = Duration::from_millis(300);
+
+/// A key code that no keyboard has and no program uses.
+const UNASSIGNED_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+
+/// A way of bringing a window to the front.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    /// Asks Windows directly.
+    Plain,
+    /// Minimizes the game first.
+    MinimizeGame,
+    /// Sends a key that does nothing first, so that Windows sees recent input from us.
+    HarmlessKey,
+}
+
+/// The methods to try, in order. A running game never gets a simulated key, because of
+/// anti-cheat, and only the game itself is ever minimized.
+pub fn plan(front_is_game: bool, game_running: bool) -> Vec<Method> {
+    match (front_is_game, game_running) {
+        (true, _) => vec![Method::Plain, Method::MinimizeGame],
+        (false, true) => vec![Method::Plain],
+        (false, false) => vec![Method::Plain, Method::HarmlessKey],
+    }
+}
+
+/// Brings `target` to the front and returns the method that worked, or `None`. `game_pids` are
+/// the processes of the running game, empty if there is none.
+pub fn bring_to_front(target: HWND, game_pids: &[u32]) -> Option<Method> {
+    let front = foreground();
+    if front == target {
+        return Some(Method::Plain);
+    }
+    if unsafe { IsIconic(target) }.as_bool() {
+        let _ = unsafe { ShowWindowAsync(target, SW_RESTORE) };
+    }
+    let front_is_game = game_pids.contains(&process_of(front));
+    plan(front_is_game, !game_pids.is_empty())
+        .into_iter()
+        .find(|method| {
+            match method {
+                Method::Plain => {}
+                Method::MinimizeGame => {
+                    let _ = unsafe { ShowWindowAsync(front, SW_MINIMIZE) };
+                    wait_until(|| foreground() != front);
+                }
+                Method::HarmlessKey => press_harmless_key(),
+            }
+            let _ = unsafe { SetForegroundWindow(target) };
+            wait_until(|| foreground() == target)
+        })
+}
+
+/// The window in front.
+pub fn foreground() -> HWND {
+    unsafe { GetForegroundWindow() }
+}
+
+/// Id of the process that owns a window, or 0.
+pub fn process_of(window: HWND) -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+    pid
+}
+
+/// The largest visible window of a group of processes.
+pub fn main_window(pids: &[u32]) -> Option<HWND> {
+    let mut windows: Vec<HWND> = Vec::new();
+    // Enumeration only fails if the callback stops it, and it never does.
+    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut windows as isize)) };
+    windows
+        .into_iter()
+        .filter(|window| {
+            pids.contains(&process_of(*window)) && unsafe { IsWindowVisible(*window) }.as_bool()
+        })
+        .max_by_key(|window| area(*window))
+}
+
+unsafe extern "system" fn collect(window: HWND, windows: LPARAM) -> BOOL {
+    unsafe { (*(windows.0 as *mut Vec<HWND>)).push(window) };
+    true.into()
+}
+
+fn area(window: HWND) -> i64 {
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(window, &mut rect) }.is_err() {
+        return 0;
+    }
+    i64::from(rect.right - rect.left) * i64::from(rect.bottom - rect.top)
+}
+
+fn press_harmless_key() {
+    let event = |flags: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: UNASSIGNED_KEY,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    let events = [event(KEYBD_EVENT_FLAGS(0)), event(KEYEVENTF_KEYUP)];
+    unsafe { SendInput(&events, size_of::<INPUT>() as i32) };
+}
+
+fn wait_until(done: impl Fn() -> bool) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < PATIENCE {
+        if done() {
+            return true;
+        }
+        sleep(Duration::from_millis(5));
+    }
+    done()
+}
+#[cfg(test)]
+mod tests {
+    use super::Method::*;
+    use super::*;
+
+    #[test]
+    fn running_game_is_minimized_and_gets_no_key() {
+        assert_eq!(plan(true, true), [Plain, MinimizeGame]);
+    }
+
+    #[test]
+    fn another_program_in_front_is_never_minimized() {
+        assert_eq!(plan(false, false), [Plain, HarmlessKey]);
+        assert_eq!(plan(false, true), [Plain]);
+    }
+}

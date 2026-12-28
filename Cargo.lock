@@ -35,6 +35,7 @@ dependencies = [
 name = "tv-agent"
 version = "0.1.0"
 dependencies = [
+ "tv-core",
  "windows",
 ]
 
