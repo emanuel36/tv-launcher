@@ -2,6 +2,7 @@
 
 pub mod call;
 pub mod carousel;
+pub mod displays;
 pub mod frame_stats;
 pub mod game;
 pub mod game_watch;
@@ -11,7 +12,9 @@ pub mod navigation;
 pub mod pad_input;
 pub mod pads;
 pub mod session;
+pub mod settings;
 pub mod steam;
 pub mod texts;
 pub mod transition;
+pub mod tv_session;
 pub mod vdf;
