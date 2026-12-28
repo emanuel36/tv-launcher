@@ -334,7 +334,7 @@ fn another_program_in_front_is_never_minimized() {
   not found.
 
 - [ ] **Step 3: Implement the renderer.** Texture `Rgba8Unorm` with `RENDER_ATTACHMENT`,
-  `TEXTURE_BINDING` and `COPY_SRC`, premultiplied alpha, 4x MSAA, and two textures used in turns, so
+  `TEXTURE_BINDING` and `COPY_SRC`, straight alpha, 4x MSAA, and two textures used in turns, so
   that Slint never reads the one being drawn. Build mipmaps for each cover. Brightness multiplies
   the stored color, as CSS does. Round corners by 0.9 and draw the shadow, 4 wide and 1.6 down, as a
   soft rectangle behind each cover. For a corner `(u, v)` of a cover, in % of the width:

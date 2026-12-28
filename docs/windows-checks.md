@@ -1035,8 +1035,8 @@ the user agrees. For session B, write the controller and the connection; for D, 
 | C8 | | | |
 | C9 | partial | Screen turns off after 5 minutes, sleep never, no screen saver file | Proposed: `SetThreadExecutionState` on each controller input is required |
 | D1 | | | |
-| D2 | partial | Fake windows, 10 of 10 in each case, 0.3 s. Game closed with another program in front: only a harmless key (`0xE8`) first works. Game still open: only minimizing it first works. Without another program, the launcher is already in front (5 of 5). A process created after the click needs neither | Use both methods from the resident agent. Never send the key while a game runs. Repeat with a real game in phase 3 |
-| D3 | partial | A fake game that closes and reopens itself is not taken as finished; its end is seen 1 s after the last process closes | Watch the processes inside the game folder. Repeat with real games in phases 3 and 4 |
+| D2 | partial | Fake windows, resident process. Game closed with another program in front: 10 of 10, only with a harmless key (`0xE8`) first, 0.3 s. Game still open: 10 of 10, only by minimizing it first, 0.3 s. Game closed with nothing else open: the launcher is already in front, so no method was needed (15 of 15). A process created after the click needs neither method | Use both methods from the agent. Never send the key while a game runs. Not tested: real games, launcher minimized, from the desktop (phase 3); after playing with only the controller (phase 4) |
+| D3 | partial | The end of a fake game is seen 1 s after its last process closes. Its copy started before it closed, so there was no gap; a gap is only covered by a unit test | Watch the processes inside the game folder. Repeat with real games in phases 3 and 4 |
 | D4 | | | |
 | D5 | | | |
 | D6 | | | |
@@ -1045,7 +1045,7 @@ the user agrees. For session B, write the controller and the connection; for D, 
 | D9 | | | |
 | D10 | | | |
 | D11 | | | |
-| E1 | partial | Slint 1.19 with wgpu 30, drawing at 3840x2160 on the 1080p monitor at 144 Hz, 15 s each with 2, 5 and 30 games: every frame within 16.6 ms, p99 of 7.2 ms at most, 1 frame drawn while still | Draw at full 4K. Output to the TV is checked in phase 5 |
+| E1 | partial | Slint 1.19 with wgpu 30, drawing at 3840x2160 on the 1080p monitor at 144 Hz, with 2, 3, 5 and 30 games: every frame within 16.6 ms, p99 of 7.2 ms at most, 1 frame drawn while still | Draw at full 4K. Not tested: the user's opinion of the look and movement, the time from press to motion and one game (phase 3); output to the TV (phase 5) |
 | E2 | | | |
 | E3 | | | |
 | E4 | | | |
