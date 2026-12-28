@@ -2,12 +2,12 @@
 
 use std::time::Duration;
 
+use crate::carousel::LOOP_FROM;
+
 /// How long it takes to go to the next game.
 const MOVE: Duration = Duration::from_millis(380);
 /// Control points of the design's `cubic-bezier(0.32, 0.72, 0, 1)`.
 const CURVE: [(f32, f32); 2] = [(0.32, 0.72), (0.0, 1.0)];
-/// With fewer games than this, the row stops at its ends.
-const LOOP_FROM: usize = 3;
 
 /// The selected game and the movement towards it.
 #[derive(Clone, Debug)]
@@ -20,10 +20,16 @@ pub struct Navigation {
 
 impl Navigation {
     pub fn new(count: usize) -> Self {
+        Self::at(count, 0)
+    }
+
+    /// Starts still, on a given game.
+    pub fn at(count: usize, selected: usize) -> Self {
+        let place = selected as f32;
         Self {
             count,
-            from: 0.0,
-            to: 0.0,
+            from: place,
+            to: place,
             started: None,
         }
     }

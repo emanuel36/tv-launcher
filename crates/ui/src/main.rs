@@ -9,7 +9,7 @@ use slint::wgpu_30::WGPUConfiguration;
 use slint::{ComponentHandle, GraphicsAPI, Image, RenderingState, Timer};
 use tv_core::carousel::layout;
 use tv_core::frame_stats::FrameStats;
-use tv_ui::bench::Navigation;
+use tv_core::navigation::Navigation;
 use tv_ui::renderer::CarouselRenderer;
 use tv_ui::test_covers;
 

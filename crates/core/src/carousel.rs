@@ -9,7 +9,7 @@ pub const COVER_HEIGHT: f32 = 34.5;
 /// Covers on each side of the selected one.
 const NEIGHBORS: f32 = 4.0;
 /// With fewer games than this, the row has two ends instead of a loop.
-const LOOP_FROM: usize = 3;
+pub const LOOP_FROM: usize = 3;
 const ABOVE_CENTER: f32 = -3.0;
 const TURN: f32 = 48.0;
 

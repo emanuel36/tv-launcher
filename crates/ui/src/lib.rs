@@ -2,7 +2,6 @@
 
 use image::{Rgba, RgbaImage};
 
-pub mod bench;
 pub mod renderer;
 
 /// Covers for the proof and its measurement, each with its own color and a grid. Real art never
