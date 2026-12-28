@@ -116,15 +116,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     window.on_press({
         let app = app.clone();
         move |pressed| {
-            let button = match pressed {
-                Pressed::Left => Button::Left,
-                Pressed::Right => Button::Right,
-                Pressed::Up => Button::Up,
-                Pressed::Down => Button::Down,
-                Pressed::A => Button::A,
-                Pressed::B => Button::B,
-            };
-            answer(app.borrow_mut().press(button));
+            let answers = app.borrow_mut().press(pressed.into());
+            answers.into_iter().for_each(answer);
         }
     });
     window.on_news({
@@ -150,7 +143,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         None => {
             listen(mailbox);
-            answer(Some(FromUi::Ready));
+            answer(FromUi::Ready);
             None
         }
     };
@@ -187,10 +180,15 @@ fn listen(mailbox: Mailbox) {
 fn on_news(app: &RefCell<App>, inbox: &Receiver<News>) {
     for news in inbox.try_iter() {
         match news {
-            News::Message(ToUi::Press(button)) => answer(app.borrow_mut().press(button)),
-            News::Message(ToUi::Call) => answer(app.borrow_mut().call()),
             News::Message(ToUi::Front(window)) => system::give_front(window),
-            News::Message(message) => app.borrow_mut().receive(message),
+            News::Message(message) => {
+                let answers = match message {
+                    ToUi::Press(button) => app.borrow_mut().press(button),
+                    ToUi::Call => app.borrow_mut().call(),
+                    message => app.borrow_mut().receive(message),
+                };
+                answers.into_iter().for_each(answer);
+            }
             News::Press(button, sent) => {
                 let mut app = app.borrow_mut();
                 app.bench.iter_mut().for_each(|bench| bench.press(sent));
@@ -205,8 +203,7 @@ fn on_news(app: &RefCell<App>, inbox: &Receiver<News>) {
 }
 
 /// Tells the agent what the user wants.
-fn answer(message: Option<FromUi>) {
-    let Some(message) = message else { return };
+fn answer(message: FromUi) {
     let mut out = std::io::stdout().lock();
     // Without an agent there is nobody to tell.
     let _ = out.write_all(to_line(&message).as_bytes());

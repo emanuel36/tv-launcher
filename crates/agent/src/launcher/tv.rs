@@ -1,5 +1,6 @@
 //! The TV session in the main loop: opens and closes the interface with it.
 
+use std::io;
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
@@ -40,10 +41,10 @@ impl Awake {
 }
 
 pub(super) struct Tv {
-    orders: Sender<Order>,
+    pub orders: Sender<Order>,
     pub session: TvSession,
     file: SettingsFile,
-    settings: Settings,
+    pub settings: Settings,
     active: Vec<Display>,
     mouse: MouseAway,
     /// The mouse minimized the interface, so any button brings it back.
@@ -85,19 +86,35 @@ impl Tv {
 
     /// Takes the displays that are in use, and remembers the new ones.
     fn meet(&mut self, active: Vec<Display>) {
-        let meet = |settings: &mut Settings| {
+        // If they cannot be saved, they are new again the next time.
+        let _ = self.change(|settings| {
             for display in &active {
                 settings.meet(display);
             }
-        };
-        // If they cannot be saved, they are new again the next time.
-        self.settings = self.file.change(meet).unwrap_or_else(|_| {
-            let mut settings = self.file.read();
-            meet(&mut settings);
-            settings
         });
-        self.session.delay = Duration::from_secs(self.settings.delay_seconds.into());
         self.active = active;
+    }
+
+    /// Changes the settings. If they cannot be saved, the change is good until the program ends.
+    pub fn change(&mut self, change: impl Fn(&mut Settings)) -> io::Result<()> {
+        let result = self.file.change(&change);
+        let outcome = match result {
+            Ok(settings) => {
+                self.settings = settings;
+                Ok(())
+            }
+            Err(error) => {
+                change(&mut self.settings);
+                Err(error)
+            }
+        };
+        self.session.delay = Duration::from_secs(self.settings.delay_seconds.into());
+        outcome
+    }
+
+    /// The ids of the displays that are in use.
+    pub fn connected(&self) -> Vec<String> {
+        self.active.iter().map(|it| it.id.clone()).collect()
     }
 
     /// The first display where the launcher opens by itself.
@@ -123,6 +140,7 @@ impl Launcher {
                 let has_chosen = self.tv.chosen().is_some();
                 let count = self.tv.active.len();
                 self.log(format!("{count} displays, with a chosen one: {has_chosen}"));
+                self.send_settings();
                 self.follow_tv(None);
                 self.fill_screen();
             }

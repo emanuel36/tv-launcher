@@ -153,6 +153,7 @@ fn run_once(case: Case, log: &Path, before: &State) -> Outcome<Vec<&'static str>
             name: tv.display.name.clone(),
             auto: case != Case::Off,
         }],
+        is_set_up: true,
         ..Settings::default()
     };
     files::save(&root.join("data").join(SETTINGS), &settings)?;

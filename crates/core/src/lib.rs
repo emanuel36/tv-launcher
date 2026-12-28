@@ -1,5 +1,6 @@
 //! Logic shared by the agent and the interface, without any Windows call.
 
+pub mod battery;
 pub mod call;
 pub mod carousel;
 pub mod displays;
@@ -12,6 +13,7 @@ pub mod mouse_away;
 pub mod names;
 pub mod navigation;
 pub mod pad_input;
+pub mod pad_stats;
 pub mod pads;
 pub mod rows;
 pub mod session;

@@ -154,6 +154,7 @@ impl Files {
                 minutes: Some(600),
                 last_played: Some(1),
                 from_steam: true,
+                icon: None,
                 art,
             })
         };

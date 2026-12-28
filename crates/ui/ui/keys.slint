@@ -1,0 +1,109 @@
+// The buttons of the controller and what they do, as every screen shows them.
+
+export global Look {
+    // Size of the text, from 1.
+    in property <float> text: 1;
+    // The shapes of PlayStation instead of the letters of Xbox.
+    in property <bool> shapes;
+    // Without animations.
+    in property <bool> still;
+}
+
+export struct Hint {
+    keys: [string],
+    text: string,
+}
+
+component Drawing inherits Path {
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: white;
+    stroke-width: self.width * 2.4 / 24;
+}
+
+export component Key inherits Rectangle {
+    in property <string> name;
+    in property <length> u;
+
+    property <bool> wide: root.name == "LB" || root.name == "RB";
+    // What is inside the circle, or empty if it is a letter.
+    property <string> drawing:
+        root.name == "M" ? "M4 7h16M4 12h16M4 17h16"
+        : root.name == "V" ? "M9 9h11v11H9zM15 9V4H4v11h5"
+        : !Look.shapes ? ""
+        : root.name == "A" ? "M5 5l14 14M19 5L5 19"
+        : root.name == "B" ? "M20 12a8 8 0 1 1-16 0a8 8 0 1 1 16 0"
+        : root.name == "X" ? "M5 5h14v14H5z"
+        : root.name == "Y" ? "M12 5 20 19H4Z" : "";
+
+    width: root.wide ? 2.8 * root.u : 2 * root.u;
+    height: 2 * root.u;
+    border-radius: root.wide ? 0.6 * root.u : 1 * root.u;
+    border-width: 0.13 * root.u;
+    border-color: #ffffffa0;
+
+    if root.drawing == "": Text {
+        text: !root.wide || !Look.shapes ? root.name : root.name == "LB" ? "L1" : "R1";
+        color: white;
+        font-size: 1.1 * root.u;
+        font-weight: 700;
+    }
+
+    if root.drawing != "": Drawing {
+        width: 60%;
+        height: 60%;
+        commands: root.drawing;
+    }
+}
+
+export component Hints inherits HorizontalLayout {
+    in property <[Hint]> hints;
+    in property <length> u;
+    in property <length> gap: 2.4 * root.u;
+    in property <length> size: 1.3 * root.u;
+
+    alignment: center;
+    spacing: root.gap;
+
+    for hint in root.hints: HorizontalLayout {
+        spacing: 0.6 * root.u;
+
+        for key in hint.keys: VerticalLayout {
+            alignment: center;
+
+            Key {
+                name: key;
+                u: root.u;
+            }
+        }
+
+        Text {
+            vertical-alignment: center;
+            text: hint.text;
+            color: #ffffffc0;
+            font-size: root.size;
+        }
+    }
+}
+
+// Moves from side to side while something goes on.
+export component Bar inherits Rectangle {
+    in property <bool> moves: true;
+    in property <length> u;
+
+    // Goes from 0 to 1 and back in 2.4 s.
+    property <float> place: !root.moves ? 0 : Look.still ? 0.5
+        : (1 - cos(mod(animation-tick(), 2.4s) / 2.4s * 360deg)) / 2;
+
+    width: 16 * root.u;
+    height: 0.35 * root.u;
+    border-radius: self.height / 2;
+    background: #ffffff2c;
+
+    Rectangle {
+        x: 9.6 * root.u * root.place;
+        width: 6.4 * root.u;
+        border-radius: self.height / 2;
+        background: white;
+    }
+}

@@ -12,37 +12,39 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
+use tv_core::battery::{Battery, Pad};
 use tv_core::call::{Front, Reaction, react};
 use tv_core::displays::Mode;
-use tv_core::game::{Button, Card, FromUi, Game, Launch, Status, ToUi, from_line, to_line};
+use tv_core::game::{Button, FromUi, Game, Status, ToUi, from_line, to_line};
 use tv_core::gesture::Gesture;
 use tv_core::pad_input::Sample;
 use tv_core::pads::{Pads, SLOTS};
 use tv_core::session::{Cover, Session};
-use tv_core::steam;
 use tv_core::tv_session::Happened;
 use windows::Win32::Foundation::HWND;
 
 use self::game::{Current, Release, Splash};
+use self::games::{Brought, Listed, Program, Work};
 use self::restarts::Restarts;
 use self::tv::{Awake, Tv};
-use crate::art::{Library, Prepared};
+use crate::art::Library;
 use crate::closing::Closing;
-use crate::folder_games;
 use crate::foreground::{
     Asked, Attempt, bring_to_front, foreground, is_full_screen, is_of, process_of, restore,
     window_of_ui,
 };
 use crate::pad_source::{PadFile, PadSource};
 use crate::played::Played;
-use crate::processes::{may_be_inside, real_path};
+use crate::processes::may_be_inside;
 use crate::signals::{self, Signal};
 use crate::store::{Offline, Online, Store};
 use crate::system;
 use crate::tv::News;
 use crate::xinput::XInput;
 
+mod choices;
 mod game;
+mod games;
 mod restarts;
 mod tv;
 
@@ -55,6 +57,10 @@ const READ_BEHIND: Duration = Duration::from_millis(15);
 /// How often empty slots are read, as asking for them is slow. Without a controller and without a
 /// game, nothing else happens in between.
 const FIND_PADS: Duration = Duration::from_secs(2);
+/// How often the batteries are read, which change slowly.
+const READ_BATTERIES: Duration = Duration::from_secs(30);
+/// How often the interface hears of the controllers, if anything about them changed.
+const TELL_PADS: Duration = Duration::from_secs(1);
 /// The same with something to follow.
 const LOOK: Duration = Duration::from_millis(250);
 /// Times that the interface tries to come to the front when it should be there.
@@ -71,6 +77,8 @@ pub struct Options {
     pub steam: Option<PathBuf>,
     /// Folders whose subfolders are games.
     pub games: Vec<PathBuf>,
+    /// The folder with shortcuts of programs, instead of what is installed.
+    pub programs: Option<PathBuf>,
     /// Shows only the game with this id.
     pub only: Option<String>,
     pub offline: bool,
@@ -91,7 +99,10 @@ enum Event {
     Ui(u32, FromUi),
     /// The interface with this number closed.
     UiClosed(u32),
-    Art(String, Prepared),
+    /// The images of this game are ready.
+    Art(Game),
+    /// From the threads that look for games.
+    Brought(Brought),
     /// Windows opened the program of this game, or could not, with the code of the error.
     Opened(String, Option<i32>),
     /// The program was started once more.
@@ -128,6 +139,8 @@ pub fn run(options: Options) -> Outcome<()> {
         }
         false => {
             launcher.follow_tv(Some(Happened::Called));
+            // Ready before the interface asks for them.
+            launcher.find_games(false);
             launcher.open_ui()
         }
     };
@@ -147,12 +160,16 @@ struct Launcher {
     log: File,
     events: Receiver<Event>,
     sender: Sender<Event>,
-    /// Games to prepare the art of, with their other names.
-    art: Sender<Vec<(Game, Vec<String>)>>,
+    /// Games to prepare the art of.
+    art: Sender<Vec<Listed>>,
+    finder: Sender<Work>,
+    programs: Sender<Program>,
     /// Only reads what is on the disk.
     library: Library,
     played: Played,
-    games: Vec<Game>,
+    /// Everything that can be shown, once it was found.
+    all: Vec<Listed>,
+    has_games: bool,
     ui: Option<Ui>,
     uis: u32,
     restarts: Restarts,
@@ -182,6 +199,12 @@ struct Launcher {
     pads: Pads,
     connected: [bool; SLOTS],
     next_search: Duration,
+    batteries: [Battery; SLOTS],
+    next_batteries: Duration,
+    /// What the interface knows of the controllers, and whether it shows all of it.
+    told_pads: Vec<Pad>,
+    shows_pads: bool,
+    next_tell: Duration,
     awake: Awake,
     tv: Tv,
 }
@@ -189,14 +212,17 @@ struct Launcher {
 impl Launcher {
     fn new(options: Options) -> Outcome<Self> {
         let (sender, events) = channel();
-        let store: Box<dyn Store> = if options.offline {
-            Box::new(Offline)
-        } else {
-            Box::new(Online::default())
+        let store = || -> Box<dyn Store> {
+            match options.offline {
+                true => Box::new(Offline),
+                false => Box::new(Online::default()),
+            }
         };
         let library = |store| Library::new(options.data.clone(), options.steam.clone(), store);
         let tv_sender = sender.clone();
-        let art = prepare_art(library(store), sender.clone());
+        let art = games::start_art(library(store()), sender.clone());
+        let programs = games::start_programs(library(store()), sender.clone());
+        let finder = games::start_finder(&options, sender.clone());
         let pad_source: Option<Box<dyn PadSource>> = match &options.pad {
             Some(file) => Some(Box::new(PadFile::new(file.clone()))),
             // Without it, the keyboard still works.
@@ -208,9 +234,12 @@ impl Launcher {
             events,
             sender,
             art,
+            finder,
+            programs,
             library: library(Box::new(Offline)),
             played: Played::load(&options.data.join("played.json")),
-            games: Vec::new(),
+            all: Vec::new(),
+            has_games: false,
             ui: None,
             uis: 0,
             restarts: Restarts::default(),
@@ -234,6 +263,11 @@ impl Launcher {
             pads: Pads::default(),
             connected: [false; SLOTS],
             next_search: Duration::ZERO,
+            batteries: [Battery::Unknown; SLOTS],
+            next_batteries: Duration::ZERO,
+            told_pads: Vec::new(),
+            shows_pads: false,
+            next_tell: Duration::ZERO,
             awake: Awake::default(),
             tv: Tv::start(&options, tv_sender),
             options,
@@ -315,8 +349,13 @@ impl Launcher {
                 FromUi::Ready => {
                     self.log("ready");
                     self.come_soon(self.asked);
-                    self.send(&ToUi::Controller(self.has_pad()));
-                    self.refresh();
+                    self.send_settings();
+                    self.shows_pads = false;
+                    self.send(&ToUi::Pads(self.told_pads.clone()));
+                    if self.has_games {
+                        self.send_games();
+                    }
+                    self.find_games(false);
                     self.send_status();
                     if std::mem::take(&mut self.pauses) {
                         self.send(&ToUi::Paused);
@@ -341,6 +380,18 @@ impl Launcher {
                     self.log("the user closed the interface");
                     self.close_ui();
                     self.follow_tv(Some(Happened::Exit));
+                }
+                FromUi::Set(row, value) => self.set(row, value),
+                FromUi::Auto(id, is_on) => self.set_auto(&id, is_on),
+                FromUi::Show(id, is_shown) => self.show_game(&id, is_shown),
+                FromUi::SetUp => self.change(|settings| settings.is_set_up = true),
+                FromUi::Search => self.find_games(true),
+                FromUi::Browse(path) => self.browse(path),
+                FromUi::Look(path) => self.look_into(path, false),
+                FromUi::Add(path) => self.look_into(path, true),
+                FromUi::Watch(is_on) => {
+                    self.shows_pads = is_on;
+                    self.next_tell = Duration::ZERO;
                 }
             },
             Event::Tv(news) => self.hear_tv(news),
@@ -372,20 +423,17 @@ impl Launcher {
                     }
                 }
             }
-            Event::Art(id, prepared) => {
-                let art = prepared.art;
-                self.send(&ToUi::Art {
-                    id: id.clone(),
-                    art,
-                });
-                let game = self.games.iter_mut().find(|game| game.id == id);
-                if let (Some(game), Some(name)) = (game, prepared.name)
-                    && game.name != name
-                {
-                    game.name = name;
+            Event::Art(game) => {
+                let prepared = self.library.ready(&game);
+                let (id, art) = (game.id.clone(), prepared.art);
+                self.send(&ToUi::Art { id, art });
+                let listed = self.all.iter().find(|it| it.game.id == game.id);
+                let is_new = |name| listed.is_some_and(|it| it.game.name != name);
+                if prepared.name.is_some_and(is_new) {
                     self.send_games();
                 }
             }
+            Event::Brought(brought) => self.take_brought(brought),
         }
         Ok(true)
     }
@@ -481,11 +529,7 @@ impl Launcher {
         let Some(window) = self.ui_window() else {
             return;
         };
-        let games: Vec<PathBuf> = self
-            .games
-            .iter()
-            .map(|game| real_path(&game.folder))
-            .collect();
+        let games = self.game_folders();
         let is_shy = self.asked == Asked::ByItself;
         let attempt = if is_shy && may_be_inside(process_of(foreground()), &games) {
             Attempt::default()
@@ -517,52 +561,6 @@ impl Launcher {
             self.tries = 0;
         }
     }
-    /// Lists the games again, and asks for the art that is missing.
-    fn refresh(&mut self) {
-        let mut games = match &self.options.steam {
-            Some(steam) => steam::installed(steam),
-            None => Vec::new(),
-        };
-        let mut names = Vec::new();
-        for found in folder_games::installed(&self.options.games) {
-            names.push((found.game.id.clone(), found.names));
-            games.push(found.game);
-        }
-        if let Some(only) = &self.options.only {
-            games.retain(|game| game.id == *only);
-        }
-        for game in &mut games {
-            if let Some(name) = self.library.ready(game).name {
-                game.name = name;
-            }
-        }
-        self.played.apply(&mut games);
-        steam::sort(&mut games);
-        self.log(format!("{} games", games.len()));
-        self.games = games;
-        self.send_games();
-        let missing = self.games.iter().filter(|game| self.library.is_due(game));
-        let missing = missing.map(|game| {
-            let names = names.iter().find(|(id, _)| *id == game.id);
-            let names = names.map(|(_, names)| names.clone()).unwrap_or_default();
-            (game.clone(), names)
-        });
-        let _ = self.art.send(missing.collect());
-    }
-
-    fn send_games(&mut self) {
-        let card = |game: &Game| Card {
-            id: game.id.clone(),
-            name: game.name.clone(),
-            minutes: game.minutes,
-            last_played: game.last_played,
-            from_steam: matches!(game.launch, Launch::Steam(_)),
-            art: self.library.ready(game).art,
-        };
-        let cards = self.games.iter().map(card).collect();
-        self.send(&ToUi::Games(cards));
-    }
-
     /// Reads the controllers. The presses only matter to the interface while it is on the screen.
     fn read_pads(&mut self, in_front: bool) {
         let Some(source) = &self.pad_source else {
@@ -573,20 +571,30 @@ impl Launcher {
         if search {
             self.next_search = now + FIND_PADS;
         }
-        let before = self.has_pad();
         let samples = std::array::from_fn(|slot| {
             (self.connected[slot] || search)
                 .then(|| source.sample(slot as u32))
                 .flatten()
         });
-        self.connected = samples.map(|sample| sample.is_some());
+        let connected = samples.map(|sample| sample.is_some());
+        let has_changed = connected != self.connected;
+        self.connected = connected;
+        if has_changed || now >= self.next_batteries {
+            self.next_batteries = now + READ_BATTERIES;
+            // Only those that are there, as the others are slow.
+            self.batteries = std::array::from_fn(|slot| match connected[slot] {
+                true => source.battery(slot as u32),
+                false => Battery::Unknown,
+            });
+        }
         let in_use = samples.iter().flatten().any(Sample::in_use);
         if self.awake.update(now, in_use) {
             system::keep_awake();
         }
         let news = self.pads.update(now, samples);
-        if before != news.connected {
-            self.send(&ToUi::Controller(news.connected));
+        if has_changed || now >= self.next_tell {
+            self.next_tell = now + TELL_PADS;
+            self.tell_pads(now);
         }
         if in_front || self.is_covering {
             for press in news.presses {
@@ -599,6 +607,20 @@ impl Launcher {
             self.answer(gesture);
         } else if !self.pads.all_released() {
             self.come_after_mouse();
+        }
+    }
+
+    /// Tells the interface what changed. The numbers of the card matter only while it is open.
+    fn tell_pads(&mut self, now: Duration) {
+        let mut pads = self.pads.describe(now, self.batteries);
+        if !self.shows_pads {
+            for pad in &mut pads {
+                (pad.drift, pad.minutes) = (None, 0);
+            }
+        }
+        if pads != self.told_pads {
+            self.told_pads.clone_from(&pads);
+            self.send(&ToUi::Pads(pads));
         }
     }
 
@@ -651,20 +673,6 @@ impl Launcher {
         }
         self.come(Asked::ByUser);
     }
-}
-/// Starts the thread that prepares images, one game at a time.
-fn prepare_art(library: Library, sender: Sender<Event>) -> Sender<Vec<(Game, Vec<String>)>> {
-    let (jobs, received) = channel::<Vec<(Game, Vec<String>)>>();
-    thread::spawn(move || {
-        for (game, names) in received.iter().flatten() {
-            // The same game may have been asked for twice.
-            if library.is_due(&game) {
-                let prepared = library.prepare(&game, &names);
-                let _ = sender.send(Event::Art(game.id, prepared));
-            }
-        }
-    });
-    jobs
 }
 
 /// The folder where the launcher keeps its data.

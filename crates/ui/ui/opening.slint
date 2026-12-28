@@ -1,5 +1,7 @@
 // The art of a game while it opens. It grows from the place of the selected cover.
 
+import { Bar } from "keys.slint";
+
 export component Opening inherits Rectangle {
     in property <bool> open;
     // Moves the bar. Off while the game runs, so that nothing is drawn behind it.
@@ -19,9 +21,6 @@ export component Opening inherits Rectangle {
     // From 0, the size of the cover, to 1, the whole window.
     in property <float> grown;
     property <float> left: 1 - root.grown;
-    // Goes from 0 to 1 and back in 2.4 s.
-    property <float> bar: root.busy && root.open
-        ? (1 - cos(mod(animation-tick(), 2.4s) / 2.4s * 360deg)) / 2 : 0;
 
     window := Rectangle {
         visible: root.open;
@@ -80,20 +79,11 @@ export component Opening inherits Rectangle {
                 font-size: 1.6 * root.u;
             }
 
-            if root.busy: Rectangle {
+            if root.busy: Bar {
                 x: 42 * root.u;
                 y: root.note == "" ? 42 * root.u : 44.4 * root.u;
-                width: 16 * root.u;
-                height: 0.35 * root.u;
-                border-radius: self.height / 2;
-                background: #ffffff2c;
-
-                Rectangle {
-                    x: 9.6 * root.u * root.bar;
-                    width: 6.4 * root.u;
-                    border-radius: self.height / 2;
-                    background: white;
-                }
+                moves: root.open;
+                u: root.u;
             }
         }
     }

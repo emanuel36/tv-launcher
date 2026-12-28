@@ -42,6 +42,11 @@ impl Navigation {
         self.row.at(now)
     }
 
+    /// Ends the movement at once.
+    pub fn settle(&mut self) {
+        self.row.settle();
+    }
+
     pub fn is_moving(&self, now: Duration) -> bool {
         self.row.is_moving(now)
     }

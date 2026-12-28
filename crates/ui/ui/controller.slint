@@ -1,0 +1,231 @@
+// What is known of the controllers: the corner, the card and the warning.
+
+import { Look } from "keys.slint";
+
+export struct Pair {
+    name: string,
+    value: string,
+}
+
+export struct PadCard {
+    title: string,
+    note: string,
+    // From 1 to 4, or 0 if it does not tell.
+    level: int,
+    lines: [Pair],
+}
+
+component PadDrawing inherits Path {
+    viewbox-width: 24;
+    viewbox-height: 24;
+    commands: "M7.4 6C4.3 6 2.6 9 2 13.2c-.5 3.3.3 5.3 2 5.3 1.8 0 2.7-1.8 4-3.5h8c1.3 1.7 2.2 3.5 4 3.5 1.7 0 2.5-2 2-5.3C21.4 9 19.7 6 16.6 6c-1.2 0-1.7.7-2.6.7h-4C9.1 6.7 8.6 6 7.4 6Z";
+}
+
+// The clock and the controller, over the screens that are not of a game.
+export component Status inherits Rectangle {
+    in property <string> clock;
+    in property <bool> controller;
+    // From 1 to 4, or 0 if it does not tell.
+    in property <int> level;
+
+    property <length> u: root.width / 100;
+    property <length> icon: root.controller ? 2.1 * root.u : 3 * root.u;
+    property <color> tint:
+        !root.controller ? #ffffffb0 : root.level == 1 ? #ffb340 : #ffffffd8;
+
+    Text {
+        x: 3.4 * root.u;
+        y: 2.4 * root.u;
+        text: root.clock;
+        color: #ffffffd8;
+        font-size: 1.5 * Look.text * root.u;
+        font-weight: 550;
+    }
+
+    HorizontalLayout {
+        x: root.width - 3.4 * root.u - self.preferred-width;
+        y: 2.4 * root.u;
+        width: self.preferred-width;
+        height: root.icon;
+        spacing: 0.6 * root.u;
+
+        Rectangle {
+            width: root.icon;
+
+            PadDrawing {
+                width: 100%;
+                height: 100%;
+                fill: root.tint;
+            }
+
+            if !root.controller: Path {
+                width: 100%;
+                height: 100%;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                stroke: #0b0c10;
+                stroke-width: self.width * 4.5 / 24;
+                commands: "M4 3.5 20.5 21";
+            }
+
+            if !root.controller: Path {
+                width: 100%;
+                height: 100%;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                stroke: #ff6961;
+                stroke-width: self.width * 2 / 24;
+                stroke-line-cap: round;
+                commands: "M4 3.5 20.5 21";
+            }
+        }
+
+        if root.controller && root.level > 0: HorizontalLayout {
+            spacing: 0.3 * root.u;
+
+            for index in 4: VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 0.75 * root.u;
+                    height: 1.5 * root.u;
+                    border-radius: 0.22 * root.u;
+                    background: index < root.level ? root.tint : #ffffff33;
+                }
+            }
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    in property <PadCard> card;
+    in property <length> u;
+
+    border-radius: 1.8 * root.u;
+    border-width: 0.1 * root.u;
+    border-color: #ffffff1c;
+    background: #14161bf5;
+
+    VerticalLayout {
+        padding: 2 * root.u;
+
+        Text {
+            text: root.card.title;
+            color: white;
+            font-size: 1.8 * Look.text * root.u;
+            font-weight: 650;
+        }
+
+        if root.card.note != "": Text {
+            text: root.card.note;
+            wrap: word-wrap;
+            color: #ffffffa8;
+            font-size: 1.35 * Look.text * root.u;
+        }
+
+        if root.card.level > 0: VerticalLayout {
+            padding-top: 1.1 * root.u;
+
+            HorizontalLayout {
+                height: 0.7 * root.u;
+                spacing: 0.5 * root.u;
+
+                for index in 4: Rectangle {
+                    border-radius: self.height / 2;
+                    background: index >= root.card.level ? #ffffff33
+                        : root.card.level == 1 ? #ffb340 : white;
+                }
+            }
+        }
+
+        if root.card.lines.length > 0: Rectangle {
+            height: 1.1 * root.u;
+        }
+
+        for line in root.card.lines: VerticalLayout {
+            Rectangle {
+                height: 0.1 * root.u;
+                background: #ffffff17;
+            }
+
+            HorizontalLayout {
+                padding-top: 0.65 * root.u;
+                padding-bottom: 0.65 * root.u;
+                spacing: 1 * root.u;
+
+                Text {
+                    text: line.name;
+                    color: #ffffffa8;
+                    font-size: 1.4 * Look.text * root.u;
+                }
+
+                Text {
+                    horizontal-alignment: right;
+                    text: line.value;
+                    color: white;
+                    font-size: 1.4 * Look.text * root.u;
+                    font-weight: 600;
+                }
+            }
+        }
+    }
+}
+
+export component Cards inherits Rectangle {
+    in property <[PadCard]> cards;
+
+    property <length> u: root.width / 100;
+
+    VerticalLayout {
+        x: root.width - 2.6 * root.u - self.width;
+        y: 6.2 * root.u;
+        width: 29 * root.u;
+        height: self.preferred-height;
+        spacing: 1 * root.u;
+
+        for card in root.cards: Card {
+            card: card;
+            u: root.u;
+        }
+    }
+}
+
+export component Toast inherits Rectangle {
+    in property <string> text;
+
+    property <length> u: root.width / 100;
+
+    Rectangle {
+        y: 2 * root.u;
+        width: line.preferred-width;
+        height: line.preferred-height;
+        border-radius: self.height / 2;
+        border-width: 0.1 * root.u;
+        border-color: #ffffff1c;
+        background: #14161bf5;
+
+        line := HorizontalLayout {
+            padding: 1.1 * root.u;
+            padding-left: 2 * root.u;
+            padding-right: 2 * root.u;
+            spacing: 1 * root.u;
+
+            VerticalLayout {
+                alignment: center;
+
+                PadDrawing {
+                    width: 2.2 * root.u;
+                    height: 2.2 * root.u;
+                    fill: #ffb340;
+                }
+            }
+
+            Text {
+                vertical-alignment: center;
+                text: root.text;
+                color: white;
+                font-size: 1.5 * Look.text * root.u;
+            }
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! Background process: watches games and the controller, and opens the interface.
 
 pub mod art;
+pub mod browse;
 pub mod closing;
 pub mod displays;
 pub mod files;

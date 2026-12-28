@@ -2,9 +2,11 @@
 
 use std::time::Duration;
 
+use crate::battery::{Battery, Pad};
 use crate::game::Button;
 use crate::gesture::{Gesture, GestureDetector};
 use crate::pad_input::{PadInput, Sample};
+use crate::pad_stats::PadStats;
 
 /// Controllers that XInput can read at once.
 pub const SLOTS: usize = 4;
@@ -31,6 +33,9 @@ pub struct Pads {
     press: Option<(Button, usize, Duration)>,
     gesture: Option<(Gesture, usize, Duration)>,
     held: bool,
+    stats: [PadStats; SLOTS],
+    /// The last one that someone used.
+    used: usize,
 }
 
 impl Pads {
@@ -43,6 +48,10 @@ impl Pads {
         };
         self.held = samples.iter().flatten().any(|sample| sample.buttons != 0);
         for (slot, sample) in samples.into_iter().enumerate() {
+            self.stats[slot].update(now, sample);
+            if sample.is_some_and(|sample| sample.in_use()) {
+                self.used = slot;
+            }
             let press = self.inputs[slot].update(now, sample);
             if let Some(press) = press.filter(|it| is_new(&self.press, *it, slot, now, SAME_PRESS))
             {
@@ -58,6 +67,19 @@ impl Pads {
             }
         }
         news
+    }
+
+    /// What is known of each connected controller.
+    pub fn describe(&self, now: Duration, batteries: [Battery; SLOTS]) -> Vec<Pad> {
+        let all = self.stats.iter().zip(batteries).enumerate();
+        all.filter(|(_, (stats, _))| stats.is_connected())
+            .map(|(slot, (stats, battery))| Pad {
+                battery,
+                drift: stats.drift(),
+                minutes: stats.minutes(now),
+                is_last: slot == self.used,
+            })
+            .collect()
     }
 
     /// Makes everything that is pressed now do nothing until it is released.
@@ -96,8 +118,7 @@ mod tests {
     fn sample(buttons: u16) -> Option<Sample> {
         Some(Sample {
             buttons,
-            x: 0,
-            y: 0,
+            ..Sample::default()
         })
     }
 
@@ -181,6 +202,21 @@ mod tests {
         pads.ignore_held();
         assert_eq!(read(&mut pads, 7400, both, both), None);
         assert_eq!(read(&mut pads, 9000, both, both), None);
+    }
+
+    #[test]
+    fn describes_those_that_are_connected() {
+        let mut pads = Pads::default();
+        let batteries = [0, 1, 2, 3].map(Battery::Level);
+        let samples = [sample(0), None, sample(A), None];
+        pads.update(Duration::from_secs(10), samples);
+        let found = pads.describe(Duration::from_secs(130), batteries);
+        let found: Vec<_> = found
+            .iter()
+            .map(|pad| (pad.battery, pad.minutes, pad.is_last))
+            .collect();
+        let expected = [(Battery::Level(0), 2, false), (Battery::Level(2), 2, true)];
+        assert_eq!(found, expected);
     }
 
     #[test]

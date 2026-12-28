@@ -15,8 +15,9 @@ use tv_core::settings::Settings;
 use tv_core::steam;
 
 const USAGE: &str = "\
-tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--only <id>] [--offline] \
-[--log <file>] [--pad <file>] [--background] [--display <file>] [--mode <width>x<height>@<hz>]
+tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--programs <folder>] \
+[--only <id>] [--offline] [--log <file>] [--pad <file>] [--background] \
+[--display <file>] [--mode <width>x<height>@<hz>]
 tv-agent --quit
 tv-agent list [--art] [--all]
 tv-agent displays [--auto <number> <on|off>] [--data <folder>]
@@ -50,7 +51,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if args.first().is_some_and(|command| command == "list") {
         if args.iter().any(|arg| arg == "--all") {
             // Their names are nobody else's business, and this output may be shared.
-            println!("{} programs", programs::found().len());
+            println!("{} programs", programs::found(None).len());
         }
         list(args.iter().any(|arg| arg == "--art"));
         return Ok(());
@@ -86,6 +87,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return launcher::run(Options {
             steam: folder("--steam").or_else(system::steam_folder),
             games: folder("--games").map_or_else(folder_games::roots, |games| vec![games]),
+            programs: folder("--programs"),
             only: value("--only").map(str::to_owned),
             pad: folder("--pad"),
             background: args.iter().any(|arg| arg == "--background"),

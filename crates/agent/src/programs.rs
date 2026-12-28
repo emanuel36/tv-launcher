@@ -44,16 +44,21 @@ const TOOLS: [&str; 14] = [
 ];
 
 /// The programs of the PC, without those of Windows, tools or Steam. Takes up to some seconds.
-pub fn found() -> Vec<FolderGame> {
+/// With `menu`, only those with a shortcut in that folder.
+pub fn found(menu: Option<&Path>) -> Vec<FolderGame> {
     let mut seen = HashSet::new();
     let mut is_new = |program: &Path| seen.insert(program.to_string_lossy().to_lowercase());
-    let mut games: Vec<FolderGame> = shortcuts()
+    let mut games: Vec<FolderGame> = shortcuts(menu)
         .into_iter()
         .filter(|(name, program)| is_wanted(name, program) && is_new(program))
         .filter_map(|(name, program)| game(&program, Some(name)))
         .collect();
     let with_shortcut: Vec<PathBuf> = games.iter().map(|it| it.game.folder.clone()).collect();
-    let installed = installed()
+    let installed = match menu {
+        Some(_) => Vec::new(),
+        None => installed(),
+    };
+    let installed = installed
         .into_iter()
         .filter(|(name, program)| is_wanted(name, program) && is_new(program))
         .filter(|(_, program)| {
@@ -184,15 +189,20 @@ fn is_wanted(name: &str, program: &Path) -> bool {
 }
 
 /// Name and program of the shortcuts of the Start menu, without those that open something with it.
-fn shortcuts() -> Vec<(String, PathBuf)> {
+fn shortcuts(menu: Option<&Path>) -> Vec<(String, PathBuf)> {
     // It fails if the thread already has COM of another kind, which also works.
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let mut files = Vec::new();
-    for base in ["ProgramData", "APPDATA"] {
-        if let Some(base) = std::env::var_os(base) {
-            let menu = Path::new(&base).join(r"Microsoft\Windows\Start Menu");
-            links(&menu, MENU_DEPTH, &mut files);
-        }
+    let of_windows = ["ProgramData", "APPDATA"].into_iter().filter_map(|base| {
+        let base = std::env::var_os(base)?;
+        Some(Path::new(&base).join(r"Microsoft\Windows\Start Menu"))
+    });
+    let menus: Vec<PathBuf> = match menu {
+        Some(menu) => vec![menu.to_owned()],
+        None => of_windows.collect(),
+    };
+    for menu in menus {
+        links(&menu, MENU_DEPTH, &mut files);
     }
     let read = |file: PathBuf| {
         let name = file.file_stem()?.to_string_lossy().into_owned();

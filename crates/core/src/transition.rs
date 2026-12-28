@@ -82,6 +82,11 @@ impl Transition {
         self.started = None;
     }
 
+    /// Ends the movement at once.
+    pub fn settle(&mut self) {
+        self.started = None;
+    }
+
     pub fn at(&self, now: Duration) -> f32 {
         match self.progress(now) {
             Some(progress) => self.from + (self.to - self.from) * self.curve.value(progress),

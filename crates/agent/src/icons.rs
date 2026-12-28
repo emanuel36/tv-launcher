@@ -77,14 +77,13 @@ unsafe fn pixels(bitmap: HBITMAP) -> Result<RgbaImage> {
     if lines == 0 {
         return Err(windows::core::Error::from_thread());
     }
-    for pixel in data.chunks_exact_mut(4) {
+    for pixel in data.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         // The colors come already multiplied by the transparency.
         let alpha = u32::from(pixel[3]);
-        if alpha > 0 {
-            for color in &mut pixel[..3] {
-                *color = (u32::from(*color) * 255 / alpha).min(255) as u8;
-            }
+        for color in &mut pixel[..3] {
+            let full = (u32::from(*color) * 255).checked_div(alpha);
+            *color = full.unwrap_or(0).min(255) as u8;
         }
     }
     let side = SIDE as u32;

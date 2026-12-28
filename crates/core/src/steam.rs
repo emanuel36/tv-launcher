@@ -1,11 +1,13 @@
 //! Lists the games installed by Steam, from its files.
 
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::game::{Game, Launch};
+use crate::settings::Sort;
 use crate::vdf::Vdf;
 
 /// "Steamworks Common Redistributables", which is not a game.
@@ -28,12 +30,17 @@ pub fn installed(steam: &Path) -> Vec<Game> {
 
 /// Puts the last played first, and those never played at the end, by name.
 pub fn sort(games: &mut [Game]) {
-    games.sort_by_cached_key(|game| {
-        (
-            std::cmp::Reverse(game.last_played),
-            game.name.to_lowercase(),
-        )
-    });
+    games.sort_by_cached_key(|game| order(game, Sort::LastPlayed));
+}
+
+/// What to sort by. Those that are equal, or that were never played, go by name.
+pub fn order(game: &Game, sort: Sort) -> (Reverse<u64>, String) {
+    let first = match sort {
+        Sort::LastPlayed => game.last_played.unwrap_or(0),
+        Sort::MostPlayed => game.minutes.unwrap_or(0).into(),
+        Sort::ByName => 0,
+    };
+    (Reverse(first), game.name.to_lowercase())
 }
 
 fn read(path: &Path) -> Option<Vdf> {

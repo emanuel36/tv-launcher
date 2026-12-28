@@ -73,6 +73,11 @@ impl Library {
         prepared
     }
 
+    /// Where the icon of a game is, if it has one.
+    pub fn icon(&self, game: &Game) -> PathBuf {
+        self.file(game, ICON)
+    }
+
     /// Whether `prepare` has anything to do.
     pub fn is_due(&self, game: &Game) -> bool {
         is_due(&self.info(game), now())
@@ -229,6 +234,7 @@ fn is_due(info: &Info, now: u64) -> bool {
 const COVER: &str = "-cover.jpg";
 const FULL: &str = "-full.jpg";
 const BLURRED: &str = "-background.png";
+const ICON: &str = "-icon.png";
 const INFO: &str = ".json";
 
 /// Names that Steam gives to its own files.

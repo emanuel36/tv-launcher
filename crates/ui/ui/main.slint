@@ -1,9 +1,16 @@
-import { Home, Hints, Status } from "home.slint";
+import { Add, Added, FileLine, Recognized, Searching } from "add.slint";
+import { Choose, GridCover } from "choose.slint";
+import { Cards, PadCard, Pair, Status, Toast } from "controller.slint";
+import { Home } from "home.slint";
+import { Hint, Hints, Look } from "keys.slint";
 import { Menu } from "menu.slint";
 import { Opening } from "opening.slint";
+import { SettingLine, Settings } from "settings.slint";
 
-export enum Screen { home, opening, menu }
-export enum Pressed { left, right, up, down, a, b }
+export { FileLine, GridCover, Hint, Look, PadCard, Pair, Recognized, SettingLine }
+
+export enum Screen { home, opening, menu, settings, choose, searching, add, added, pads }
+export enum Pressed { left, right, up, down, a, b, x, y, l, r, menu, view }
 
 export component MainWindow inherits Window {
     in property <Screen> screen;
@@ -17,22 +24,58 @@ export component MainWindow inherits Window {
     in property <string> note;
     in property <string> clock;
     in property <bool> controller;
+    in property <int> battery;
     in property <float> home-presence: 1;
     in property <float> hints-presence;
+    in property <float> choose-presence;
     in property <float> art-grown;
-    in property <string> hint-play;
-    in property <string> hint-exit;
+    in property <[Hint]> home-hints;
+    // Those of the screen that is open.
+    in property <[Hint]> hints;
+    in property <string> warning;
     in property <bool> busy;
     in property <string> opening-note;
     in property <string> menu-title;
     in property <string> menu-body;
     in property <[string]> menu-options;
-    in property <int> menu-focused;
+    // The line with the focus, on any screen with lines.
+    in property <int> focused;
+    in property <[string]> categories;
+    in property <int> category;
+    in property <string> settings-title;
+    in property <[SettingLine]> settings-lines;
+    in property <string> settings-note;
+    in property <string> choose-title;
+    in property <string> tally;
+    in property <[string]> tabs;
+    in property <int> tab;
+    in property <[GridCover]> covers;
+    in property <int> columns: 7;
+    in property <int> cover-focused;
+    in property <int> cover-before;
+    in property <float> cover-grown: 1;
+    in property <float> top-row;
+    in property <string> new-text;
+    in property <string> cover-name;
+    in property <string> search-title;
+    in property <string> search-body;
+    in property <string> add-title;
+    in property <string> path;
+    in property <[FileLine]> files;
+    in property <bool> is-recognized;
+    in property <Recognized> recognized;
+    in property <image> picture;
+    in property <[PadCard]> pads;
     callback press(Pressed);
     // Something arrived from another thread.
     callback news();
     // No button was pressed for a while.
     callback rest();
+
+    // How dark the main screen gets behind the others.
+    property <color> dim:
+        root.screen == Screen.home || root.screen == Screen.opening ? transparent
+        : root.screen == Screen.menu || root.screen == Screen.pads ? #07080b80 : #07080b90;
 
     title: "TV Launcher";
     background: #07080b;
@@ -53,16 +96,76 @@ export component MainWindow inherits Window {
 
     Hints {
         y: root.height - self.height - root.width * 1.5%;
+        width: 100%;
+        height: 2 * self.u;
+        u: root.width / 100 * Look.text;
+        gap: root.width * 2.4%;
         opacity: root.hints-presence;
-        play: root.hint-play;
-        exit: root.hint-exit;
+        hints: root.home-hints;
+    }
+
+    Rectangle {
+        background: root.dim;
     }
 
     if root.screen == Screen.menu: Menu {
         title: root.menu-title;
         body: root.menu-body;
         options: root.menu-options;
-        focused: root.menu-focused;
+        focused: root.focused;
+    }
+
+    if root.screen == Screen.settings: Settings {
+        categories: root.categories;
+        category: root.category;
+        title: root.settings-title;
+        lines: root.settings-lines;
+        focused: root.focused;
+        note: root.settings-note;
+    }
+
+    if root.choose-presence > 0: Choose {
+        opacity: root.choose-presence;
+        title: root.choose-title;
+        tally: root.tally;
+        tabs: root.tabs;
+        tab: root.tab;
+        covers: root.covers;
+        columns: root.columns;
+        focused: root.cover-focused;
+        before: root.cover-before;
+        grown: root.cover-grown;
+        top-row: root.top-row;
+        new-text: root.new-text;
+        name: root.cover-name;
+        hints: root.hints;
+    }
+
+    if root.screen == Screen.searching: Searching {
+        title: root.search-title;
+        body: root.search-body;
+        hints: root.hints;
+    }
+
+    if root.screen == Screen.add: Add {
+        title: root.add-title;
+        path: root.path;
+        lines: root.files;
+        focused: root.focused;
+        is-recognized: root.is-recognized;
+        recognized: root.recognized;
+        picture: root.picture;
+        hints: root.hints;
+    }
+
+    if root.screen == Screen.added: Added {
+        game: root.recognized;
+        picture: root.picture;
+        hints: root.hints;
+    }
+
+    if root.screen == Screen.pads: Cards {
+        cards: root.pads;
     }
 
     Opening {
@@ -75,9 +178,15 @@ export component MainWindow inherits Window {
         note: root.opening-note;
     }
 
-    if root.screen != Screen.opening: Status {
+    if root.screen == Screen.home || root.screen == Screen.menu || root.screen == Screen.settings
+        || root.screen == Screen.pads: Status {
         clock: root.clock;
         controller: root.controller;
+        level: root.battery;
+    }
+
+    if root.warning != "": Toast {
+        text: root.warning;
     }
 
     keys := FocusScope {
@@ -98,20 +207,30 @@ export component MainWindow inherits Window {
                 root.press(Pressed.down);
                 return accept;
             }
-            // Holding these does nothing more, as with the controller.
+            // Holding the others does nothing more, as with the controller.
+            if (event.repeat) {
+                return accept;
+            }
             if (event.text == Key.Return) {
-                if (!event.repeat) {
-                    root.press(Pressed.a);
-                }
-                return accept;
+                root.press(Pressed.a);
+            } else if (event.text == Key.Escape) {
+                root.press(Pressed.b);
+            } else if (event.text.to-lowercase() == "x") {
+                root.press(Pressed.x);
+            } else if (event.text.to-lowercase() == "y") {
+                root.press(Pressed.y);
+            } else if (event.text.to-lowercase() == "q") {
+                root.press(Pressed.l);
+            } else if (event.text.to-lowercase() == "e") {
+                root.press(Pressed.r);
+            } else if (event.text.to-lowercase() == "m") {
+                root.press(Pressed.menu);
+            } else if (event.text.to-lowercase() == "v") {
+                root.press(Pressed.view);
+            } else {
+                return reject;
             }
-            if (event.text == Key.Escape) {
-                if (!event.repeat) {
-                    root.press(Pressed.b);
-                }
-                return accept;
-            }
-            reject
+            accept
         }
     }
 }

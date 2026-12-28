@@ -86,7 +86,7 @@ impl Splash {
 
 impl Launcher {
     pub(super) fn open(&mut self, id: &str) {
-        let Some(game) = self.games.iter().find(|game| game.id == id).cloned() else {
+        let Some(game) = self.game(id) else {
             // The interface already shows it opening.
             self.send_status();
             return;
@@ -359,12 +359,14 @@ impl Launcher {
             // Before it opens, as the interface has to give it the front.
             self.come(Asked::ByItself);
             self.open(&next);
-            self.refresh();
+            self.send_games();
+            self.find_games(false);
         } else if was_open {
             // Sent before, so that it comes back already on the main screen.
             self.send(&ToUi::Ended(game.id));
             self.come(Asked::ByItself);
-            self.refresh();
+            self.send_games();
+            self.find_games(false);
         }
         Ok(())
     }

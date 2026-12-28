@@ -1,5 +1,7 @@
 // A question with its options, over the darkened main screen.
 
+import { Look } from "keys.slint";
+
 export component Menu inherits Rectangle {
     in property <string> title;
     in property <string> body;
@@ -7,8 +9,6 @@ export component Menu inherits Rectangle {
     in property <int> focused;
 
     property <length> u: root.width / 100;
-
-    background: #07080b80;
 
     VerticalLayout {
         x: 28 * root.u;
@@ -20,7 +20,7 @@ export component Menu inherits Rectangle {
             wrap: word-wrap;
             text: root.title;
             color: white;
-            font-size: 3.1 * root.u;
+            font-size: 3.1 * Look.text * root.u;
             font-weight: 690;
             letter-spacing: -0.0775 * root.u;
         }
@@ -35,7 +35,7 @@ export component Menu inherits Rectangle {
                 wrap: word-wrap;
                 text: root.body;
                 color: #ffffffb4;
-                font-size: 1.6 * root.u;
+                font-size: 1.6 * Look.text * root.u;
             }
         }
 
@@ -46,7 +46,7 @@ export component Menu inherits Rectangle {
             spacing: 0.4 * root.u;
 
             for option[index] in root.options: Rectangle {
-                height: 4.98 * root.u;
+                height: (2.7 + 2.28 * Look.text) * root.u;
                 border-radius: 1.3 * root.u;
                 background: index == root.focused ? white : transparent;
 
@@ -56,7 +56,7 @@ export component Menu inherits Rectangle {
                     horizontal-alignment: center;
                     text: option;
                     color: index == root.focused ? #0b0c0f : #ffffffd0;
-                    font-size: 1.9 * root.u;
+                    font-size: 1.9 * Look.text * root.u;
                     font-weight: index == root.focused ? 600 : 400;
                     overflow: elide;
                 }
