@@ -277,6 +277,7 @@ impl Launcher {
                 self.minimized.clear();
             } else {
                 self.is_back = false;
+                self.splash.iter_mut().for_each(Splash::forget_gap);
             }
             self.was_in_front = in_front;
             self.read_pads(in_front);
@@ -344,7 +345,7 @@ impl Launcher {
                     .as_ref()
                     .is_none_or(|game| game.since.is_none())
                 {
-                    self.restart_ui()?;
+                    self.restart_ui();
                 }
             }
             Event::Ui(..) | Event::UiClosed(_) => {}
@@ -406,11 +407,17 @@ impl Launcher {
         Ok(())
     }
 
-    fn restart_ui(&mut self) -> Outcome<()> {
-        if !self.restarts.allow(self.now()) {
-            return Err("the interface closed too many times".into());
+    /// Opens the interface after it closed by itself. If that keeps happening, waits for the user
+    /// to call it, as nothing else would answer the controller.
+    fn restart_ui(&mut self) {
+        let outcome = match self.restarts.allow(self.now()) {
+            true => self.open_ui(),
+            false => Err("the interface closed too many times".into()),
+        };
+        if let Err(error) = outcome {
+            self.log(format!("error: {error}"));
+            self.has_exited = true;
         }
-        self.open_ui()
     }
 
     fn send(&mut self, message: &ToUi) {
@@ -598,8 +605,10 @@ impl Launcher {
     /// Brings the interface to the front, over whatever is there. Opens it if it is closed.
     fn show(&mut self) {
         self.has_exited = false;
-        let is_running = matches!(self.session.status(), Status::Running(_));
-        if is_running {
+        self.splash.iter_mut().for_each(Splash::forget_gap);
+        let status = self.session.status();
+        let is_running = matches!(status, Status::Running(_));
+        if is_running || matches!(status, Status::Stuck(..)) {
             self.session.forget_next();
         }
         if self.ui.is_none() {

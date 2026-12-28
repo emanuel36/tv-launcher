@@ -26,6 +26,11 @@ pub const ANSWER_NO: u32 = WM_APP + 1;
 /// Opens another program over it, in a window or in full screen.
 pub const OPEN_WINDOW: u32 = WM_APP + 2;
 pub const OPEN_FULL_SCREEN: u32 = WM_APP + 3;
+/// Hides its window for a moment.
+pub const HIDE: u32 = WM_APP + 5;
+pub const HIDDEN: Duration = Duration::from_millis(200);
+/// Stops answering Windows.
+pub const FREEZE: u32 = WM_APP + 4;
 /// Where the fake game writes the keys that it gets, next to it.
 pub const KEYS: &str = "keys.txt";
 /// While this file is next to the fake Steam, it shows a window for 3 s before each game.
@@ -73,6 +78,14 @@ pub enum Case {
     Switch,
     /// The same, but the first one asks and the user stays in it.
     SwitchNo,
+    /// The first one stays open, and the user goes back to it without the launcher.
+    SwitchStuck,
+    /// The game has no window for a moment, soon after it opens, and then takes the front back.
+    Gap,
+    /// The game stops answering while it is in front.
+    Freezes,
+    /// The interface fails more times than it is opened again.
+    Crashes,
     /// Steam shows a window while the game opens.
     SteamWindow,
 }
@@ -90,6 +103,10 @@ impl Case {
             "hangs" => Self::Hangs,
             "switch" => Self::Switch,
             "switch-no" => Self::SwitchNo,
+            "switch-stuck" => Self::SwitchStuck,
+            "gap" => Self::Gap,
+            "freezes" => Self::Freezes,
+            "crashes" => Self::Crashes,
             "steam-window" => Self::SteamWindow,
             _ => return None,
         })
@@ -100,7 +117,7 @@ impl Case {
         match self {
             Self::Exit => "--game --seconds 10",
             Self::Asks | Self::SwitchNo => "--game --seconds 300 --confirm-close",
-            Self::Ignores => "--game --seconds 300 --ignore-close",
+            Self::Ignores | Self::SwitchStuck => "--game --seconds 300 --ignore-close",
             Self::Hangs => "--game --seconds 300 --hang",
             _ => "--game --seconds 300",
         }
@@ -113,7 +130,7 @@ pub fn run(case: Case, runs: u32, log: &Path) -> Outcome<()> {
     let pad = root.join("pad.txt");
     fs::write(&pad, "0000")?;
     command.arg("--pad").arg(&pad);
-    if !matches!(case, Case::Switch | Case::SwitchNo) {
+    if !matches!(case, Case::Switch | Case::SwitchNo | Case::SwitchStuck) {
         command.args(["--only", "steam-10"]);
     }
     if case == Case::SteamWindow {
@@ -364,8 +381,10 @@ impl Proof {
 
     /// Plays the case once, and returns its steps with whether each one went well.
     fn play_once(&mut self) -> Outcome<Vec<(&'static str, bool)>> {
-        if self.case == Case::SteamWindow {
-            return self.watch_steam();
+        match self.case {
+            Case::SteamWindow => return self.watch_steam(),
+            Case::Crashes => return self.crash(),
+            _ => {}
         }
         let mut steps = vec![("the game opens", self.open_game()?)];
         match self.case {
@@ -442,9 +461,77 @@ impl Proof {
                 sleep(3 * SECOND);
                 steps.push(("no other game opens", self.running().is_none()));
             }
-            Case::SteamWindow => {}
+            Case::SwitchStuck => {
+                self.choose_switch(&mut steps)?;
+                let told = |stage: &Stage| Ok(stage.agent_log().contains("did not close"));
+                steps.push(("the launcher says so", self.stage.wait_until(STUCK, told)?));
+                let ui = self.stage.ui()?.ok_or("the interface closed")?;
+                trip::minimize(main_window(&[ui]).ok_or("the interface has no window")?);
+                let is_front = |stage: &Stage| stage.is_game_in_front();
+                let back = self.stage.wait_until(3 * SECOND, is_front)?;
+                steps.push(("the game is in front", back));
+                sleep(2 * SECOND);
+                steps.push(("the launcher comes", self.tap_for_ui()?));
+                sleep(SECOND);
+                // It is a running game again, so the first option is to resume.
+                self.press(A)?;
+                steps.push(("the game is back", self.is_game_back()?));
+                self.close_all();
+                let came = self.stage.wait_until(BACK, is_ui_in_front)?;
+                steps.push(("the launcher comes after it", came));
+                // Its end is only sure after 5 s, and another takes more to show.
+                sleep(8 * SECOND);
+                steps.push(("no other game opens", self.running().is_none()));
+            }
+            Case::Gap => {
+                self.post(HIDE)?;
+                let came = self.stage.wait_until(SECOND / 5, is_ui_in_front)?;
+                steps.push(("the launcher is behind it", came));
+                sleep(HIDDEN);
+                let ui = self.stage.ui()?.ok_or("the interface closed")?;
+                trip::minimize(main_window(&[ui]).ok_or("the interface has no window")?);
+                steps.push(("the game is back", self.is_game_back()?));
+                sleep(2 * SECOND);
+                steps.push(("the launcher comes", self.tap_for_ui()?));
+                sleep(2 * SECOND);
+                steps.push(("it stays", is_ui_in_front(&self.stage)?));
+            }
+            Case::Freezes => {
+                self.post(FREEZE)?;
+                // Windows takes 5 s to see it.
+                sleep(7 * SECOND);
+                steps.push(("the launcher comes", self.tap_for_ui()?));
+                sleep(SECOND);
+                for button in [DOWN, A, DOWN, A] {
+                    self.press(button)?;
+                }
+                let line = "did not close, frozen: true";
+                let told = |stage: &Stage| Ok(stage.agent_log().contains(line));
+                steps.push(("the launcher says so", self.stage.wait_until(STUCK, told)?));
+                sleep(SECOND);
+                self.press(DOWN)?;
+                self.press(A)?;
+                steps.push(("the game is ended", self.ends(2 * SECOND)?));
+            }
+            Case::SteamWindow | Case::Crashes => {}
         }
         Ok(steps)
+    }
+
+    /// Ends the interface until it no longer opens by itself, and calls the launcher then.
+    fn crash(&mut self) -> Outcome<Vec<(&'static str, bool)>> {
+        for _ in 0..4 {
+            let ui = self.stage.wait_for_ui()?;
+            sleep(SECOND);
+            trip::end(ui)?;
+            self.stage
+                .wait_until(SECOND, |stage| Ok(stage.ui()? != Some(ui)))?;
+        }
+        let opened = |stage: &Stage| Ok(stage.ui()?.is_some());
+        let stays = !self.stage.wait_until(2 * SECOND, opened)?;
+        self.press(GUIDE)?;
+        let came = self.stage.wait_until(3 * SECOND, is_ui_in_front)?;
+        Ok(vec![("it stays closed", stays), ("a tap opens it", came)])
     }
 
     /// Exits the launcher over the game, which goes on, and calls it back afterwards.

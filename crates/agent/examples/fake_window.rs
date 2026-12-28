@@ -25,7 +25,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use tv_agent::prove_during_game::{
-    ANSWER_NO, ANSWER_YES, KEYS, OPEN_FULL_SCREEN, OPEN_WINDOW, QUESTION_WIDTH, STEAM_WINDOW,
+    ANSWER_NO, ANSWER_YES, FREEZE, HIDDEN, HIDE, KEYS, OPEN_FULL_SCREEN, OPEN_WINDOW,
+    QUESTION_WIDTH, STEAM_WINDOW,
 };
 use tv_agent::prove_return::FILE_NAME;
 use tv_agent::prove_round_trip::{COVER, QUESTION, STEAM_GAME};
@@ -45,6 +46,7 @@ const CLOSE_TIMER: usize = 1;
 const COPY_TIMER: usize = 2;
 const GAME_TIMER: usize = 3;
 const LARGE_TIMER: usize = 4;
+const SHOW_TIMER: usize = 5;
 
 /// What a game does when it is asked to close.
 #[derive(Clone, Copy, PartialEq)]
@@ -297,6 +299,9 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
             WM_TIMER => {
                 let _ = KillTimer(Some(window), w.0);
                 match w.0 {
+                    SHOW_TIMER => {
+                        let _ = ShowWindow(window, SW_SHOW);
+                    }
                     CLOSE_TIMER => {
                         if with_state(|state| state.then_game) == Some(true) {
                             open_steam_game();
@@ -324,6 +329,11 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
                 Some((OnClose::Hang, _)) => sleep(Duration::from_secs(600)),
                 _ => return DefWindowProcW(window, message, w, l),
             },
+            HIDE => {
+                let _ = ShowWindow(window, SW_HIDE);
+                SetTimer(Some(window), SHOW_TIMER, HIDDEN.as_millis() as u32, None);
+            }
+            FREEZE => sleep(Duration::from_secs(600)),
             ANSWER_YES => PostQuitMessage(0),
             ANSWER_NO => {
                 let question = with_state(|state| state.question.take()).flatten();

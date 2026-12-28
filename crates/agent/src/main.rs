@@ -16,7 +16,7 @@ tv-agent list [--art]
 tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>
 tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash|timeout|resume> --runs <n> --log <file>
 tv-agent prove-during-game --case <tap|other|full-screen|exit|close|asks|ignores|hangs|switch|\
-switch-no|steam-window> --runs <n> --log <file>
+switch-no|switch-stuck|gap|freezes|crashes|steam-window> --runs <n> --log <file>
 tv-agent prove-during-game --case real --game <id> --log <file>
 tv-agent prove-during-game --case big-picture --log <file>
 tv-agent prove-round-trip --case real --game steam-<id> --log <file>";

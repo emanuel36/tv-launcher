@@ -66,6 +66,12 @@ impl Splash {
         }
     }
 
+    /// The interface left the front, or the user called it, so the art no longer waits for a
+    /// window.
+    pub fn forget_gap(&mut self) {
+        self.gap = None;
+    }
+
     /// Whether to wait before showing the main screen, with the interface already in front.
     fn hides_home(&mut self, now: Duration, alive: bool, has_window: bool) -> bool {
         if !alive || has_window || now.saturating_sub(self.appeared) >= Self::OPENING {
@@ -276,7 +282,7 @@ impl Launcher {
         }
         self.is_back = false;
         if let Some(splash) = &mut self.splash {
-            splash.gap = None;
+            splash.forget_gap();
         }
         match window {
             // The window that the art was waiting for.
@@ -285,10 +291,15 @@ impl Launcher {
         }
     }
 
-    /// Sees whether the game that was asked to close asks something, or takes too long.
+    /// Sees whether the game that was asked to close asks something, or takes too long. It may also
+    /// ask late, or the user may go back to it without the launcher.
     fn check_closing(&mut self, pids: &[u32]) {
+        let is_asked = matches!(
+            self.session.status(),
+            Status::Closing(_) | Status::Stuck(..)
+        );
         // Without processes it is closed, and the session only waits to be sure.
-        if pids.is_empty() || !matches!(self.session.status(), Status::Closing(_)) {
+        if pids.is_empty() || !is_asked {
             return;
         }
         let Some(closing) = &self.closing else { return };
@@ -338,7 +349,7 @@ impl Launcher {
         }
         let was_open = self.ui.is_some();
         if !was_open {
-            self.restart_ui()?;
+            self.restart_ui();
         }
         if let Some(next) = next {
             // Before it opens, as the interface has to give it the front.
@@ -404,6 +415,17 @@ mod tests {
         assert!(release.ready(ms(1000), true));
         assert!(!release.ready(ms(1499), false));
         assert!(release.ready(ms(1500), false));
+    }
+
+    #[test]
+    fn a_gap_that_ended_by_itself_is_forgotten() {
+        let mut splash = Splash::new(ms(1000));
+        assert!(splash.hides_home(ms(5000), true, false));
+        splash.forget_gap();
+        assert_eq!(splash.gap, None);
+        // Another one has all its time.
+        assert!(splash.hides_home(ms(9000), true, false));
+        assert!(splash.hides_home(ms(11_999), true, false));
     }
 
     #[test]

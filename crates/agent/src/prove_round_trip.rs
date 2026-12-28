@@ -498,7 +498,7 @@ fn agent(root: &Path) -> Command {
     command
 }
 
-fn minimize(window: HWND) {
+pub(crate) fn minimize(window: HWND) {
     let _ = unsafe { ShowWindowAsync(window, SW_MINIMIZE) };
 }
 

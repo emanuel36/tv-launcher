@@ -63,6 +63,9 @@ impl Pads {
     /// Makes everything that is pressed now do nothing until it is released.
     pub fn ignore_held(&mut self) {
         self.inputs.iter_mut().for_each(PadInput::ignore_held);
+        self.detectors
+            .iter_mut()
+            .for_each(GestureDetector::ignore_held);
     }
 
     /// Whether no button of any controller was down in the last update.
@@ -149,6 +152,35 @@ mod tests {
             [down(ms, 1000, 1030, A) | down(ms, 1060, 1090, A), 0]
         });
         assert_eq!(presses, [Button::A, Button::A]);
+    }
+
+    /// Bringing the launcher to the front may stop the reading for longer than a copy is late.
+    #[test]
+    fn a_late_copy_does_not_undo_a_call() {
+        let read = |pads: &mut Pads, ms, first, second| {
+            let samples = [sample(first), sample(second), None, None];
+            pads.update(Duration::from_millis(ms), samples).gesture
+        };
+        let mut pads = Pads::default();
+        read(&mut pads, 0, 0, 0);
+        assert_eq!(read(&mut pads, 4000, GUIDE, GUIDE), None);
+        assert_eq!(read(&mut pads, 4080, 0, GUIDE), Some(Gesture::XboxTap));
+        pads.ignore_held();
+        assert_eq!(read(&mut pads, 4480, 0, 0), None);
+        // The next tap counts again.
+        assert_eq!(read(&mut pads, 5000, 0, GUIDE), None);
+        assert_eq!(read(&mut pads, 5080, 0, 0), Some(Gesture::XboxTap));
+
+        let both = MENU | VIEW;
+        assert_eq!(read(&mut pads, 6000, both, 0), None);
+        assert_eq!(read(&mut pads, 6010, both, both), None);
+        assert_eq!(
+            read(&mut pads, 7000, both, both),
+            Some(Gesture::MenuViewHold)
+        );
+        pads.ignore_held();
+        assert_eq!(read(&mut pads, 7400, both, both), None);
+        assert_eq!(read(&mut pads, 9000, both, both), None);
     }
 
     #[test]
