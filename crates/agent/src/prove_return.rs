@@ -146,8 +146,10 @@ impl Stage {
                 self.close_games()?;
                 self.wait_for(&mut watch, WatchEvent::Ended, STEP_LIMIT)?;
             }
-            let stayed = foreground() == self.window()?;
-            let verdict = match (reached, attempt.method.starts_with("Some") && stayed) {
+            let verdict = match (
+                reached,
+                attempt.method.starts_with("Some") && attempt.stayed,
+            ) {
                 (false, _) => "INVALID",
                 (true, true) => "OK",
                 (true, false) => "FAILED",
@@ -155,8 +157,8 @@ impl Stage {
             valid += u32::from(reached);
             ok += u32::from(verdict == "OK");
             self.log(&format!(
-                "RUN {run} {verdict} method={} already={} ms={} stayed={stayed} before={}",
-                attempt.method, attempt.already, attempt.ms, attempt.before
+                "RUN {run} {verdict} method={} already={} ms={} stayed={} before={}",
+                attempt.method, attempt.already, attempt.ms, attempt.stayed, attempt.before
             ))?;
         }
         self.log(&format!("RESULT {ok}/{valid}"))
@@ -236,6 +238,7 @@ impl Stage {
             method,
             already: front == target,
             ms,
+            stayed: foreground() == target,
             before: self.name_of(front)?,
         })
     }
@@ -330,5 +333,7 @@ struct Attempt {
     method: String,
     already: bool,
     ms: u128,
+    /// Whether the launcher was still in front a second later, before the game was closed.
+    stayed: bool,
     before: &'static str,
 }

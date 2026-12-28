@@ -5,7 +5,7 @@ use std::task::{Context, Poll, Waker};
 
 use image::{Rgba, RgbaImage};
 use slint::wgpu_30::wgpu;
-use tv_core::carousel::layout;
+use tv_core::carousel::{Placement, layout};
 use tv_ui::renderer::CarouselRenderer;
 
 const WIDTH: u32 = 3840;
@@ -50,6 +50,10 @@ impl Frame {
 }
 
 fn draw(count: usize) -> Frame {
+    draw_placements(&layout(count, 0.0))
+}
+
+fn draw_placements(placements: &[Placement]) -> Frame {
     let (device, queue) = device();
     let mut renderer = CarouselRenderer::new(device.clone(), queue.clone(), WIDTH, HEIGHT);
     let covers: Vec<_> = COLORS
@@ -57,7 +61,7 @@ fn draw(count: usize) -> Frame {
         .map(|color| RgbaImage::from_pixel(600, 900, Rgba(*color)))
         .collect();
     renderer.set_covers(&covers);
-    let texture = renderer.render(&layout(count, 0.0));
+    let texture = renderer.render(placements);
 
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -123,4 +127,25 @@ fn empty_list_draws_nothing() {
 #[test]
 fn reuses_covers_out_of_range_safely() {
     near(draw(7).at(1920, 965), [255, 0, 0, 255], 2);
+}
+
+/// Slint multiplies the color by the alpha, so it must not be multiplied already.
+#[test]
+fn color_of_a_fading_cover_is_not_darkened() {
+    let mut placements = layout(1, 0.0);
+    placements[0].alpha = 0.5;
+    // The shadow behind the cover shows through it, which adds alpha and darkens it.
+    let [red, green, blue, alpha] = draw_placements(&placements).at(1920, 965);
+    let shadow = 0.5 * 0.6;
+    let expected_alpha = 0.5 + 0.5 * shadow;
+    near(
+        [red, green, blue, alpha],
+        [
+            (255.0 * 0.5 / expected_alpha) as u8,
+            0,
+            0,
+            (255.0 * expected_alpha) as u8,
+        ],
+        3,
+    );
 }

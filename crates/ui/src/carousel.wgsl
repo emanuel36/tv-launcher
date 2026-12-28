@@ -74,3 +74,15 @@ fn shadow_fragment(in: Corner) -> @location(0) vec4f {
     let strength = 1.0 - smoothstep(-SHADOW_BLUR, SHADOW_BLUR, distance);
     return vec4f(0.0, 0.0, 0.0, SHADOW_ALPHA * strength * in.alpha);
 }
+
+// The finished drawing over the whole target, with the color divided by the alpha.
+@vertex
+fn straight_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return vec4f(vec2f(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn straight_fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let color = textureLoad(image, vec2u(position.xy), 0);
+    return vec4f(color.rgb / max(color.a, 1.0 / 255.0), color.a);
+}

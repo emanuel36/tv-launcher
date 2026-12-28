@@ -20,10 +20,16 @@ pub struct CarouselRenderer {
     targets: [wgpu::Texture; 2],
     next_target: usize,
     smooth: wgpu::TextureView,
+    /// The smoothed drawing, with the color already multiplied by the alpha.
+    blended: wgpu::TextureView,
+    /// Reads `blended`.
+    blended_group: wgpu::BindGroup,
     cover_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     cover_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
+    /// Undoes that multiplication, as Slint does it again.
+    straight_pipeline: wgpu::RenderPipeline,
     covers: Vec<wgpu::BindGroup>,
 }
 
@@ -37,23 +43,35 @@ impl CarouselRenderer {
         };
         let shader = device.create_shader_module(wgpu::include_wgsl!("carousel.wgsl"));
         let cover_layout = cover_layout(&device);
-        let pipeline = |name: &str, group: Option<&wgpu::BindGroupLayout>| {
-            create_pipeline(&device, &shader, name, group)
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let blended = create_target(&device, size).create_view(&Default::default());
+        let instances = [Some(wgpu::VertexBufferLayout {
+            array_stride: (INSTANCE_FLOATS * size_of::<f32>()) as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![
+                0 => Float32x2, 1 => Float32x2, 2 => Float32x4
+            ],
+        })];
+        let pipeline = |name: &str, group, buffers, samples| {
+            create_pipeline(&device, &shader, name, group, buffers, samples)
         };
         Self {
             size,
             targets: [create_target(&device, size), create_target(&device, size)],
             next_target: 0,
             smooth: create_smooth_target(&device, size),
-            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                anisotropy_clamp: 4,
-                ..Default::default()
-            }),
-            cover_pipeline: pipeline("cover", Some(&cover_layout)),
-            shadow_pipeline: pipeline("shadow", None),
+            blended_group: create_group(&device, &cover_layout, &blended, &sampler),
+            blended,
+            cover_pipeline: pipeline("cover", Some(&cover_layout), &instances, SAMPLES),
+            shadow_pipeline: pipeline("shadow", None, &instances, SAMPLES),
+            straight_pipeline: pipeline("straight", Some(&cover_layout), &[], 1),
+            sampler,
             cover_layout,
             covers: Vec::new(),
             device,
@@ -66,7 +84,8 @@ impl CarouselRenderer {
         self.covers = covers.iter().map(|cover| self.upload(cover)).collect();
     }
 
-    /// Draws one frame. Placements of games without a cover are skipped.
+    /// Draws one frame, with the color not multiplied by the alpha, as Slint expects. Placements of
+    /// games without a cover are skipped.
     pub fn render(&mut self, placements: &[Placement]) -> wgpu::Texture {
         let screen_height = 100.0 * self.size.height as f32 / self.size.width as f32;
         let drawn: Vec<&Placement> = placements
@@ -96,7 +115,7 @@ impl CarouselRenderer {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &self.smooth,
                     depth_slice: None,
-                    resolve_target: Some(&view),
+                    resolve_target: Some(&self.blended),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                         store: wgpu::StoreOp::Discard,
@@ -114,6 +133,24 @@ impl CarouselRenderer {
                 pass.set_bind_group(0, &self.covers[placement.game], &[]);
                 pass.draw(0..4, index..index + 1);
             }
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("straight alpha"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.straight_pipeline);
+            pass.set_bind_group(0, &self.blended_group, &[]);
+            pass.draw(0..4, 0..1);
         }
         self.queue.submit([encoder.finish()]);
         target
@@ -162,25 +199,33 @@ impl CarouselRenderer {
                 },
             );
         }
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("cover"),
-            layout: &self.cover_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(
-                        &texture.create_view(&Default::default()),
-                    ),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        })
+        let view = texture.create_view(&Default::default());
+        create_group(&self.device, &self.cover_layout, &view, &self.sampler)
     }
 }
 
+/// Lets a shader read a texture.
+fn create_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    view: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("cover"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
 fn instance(placement: &Placement, screen_height: f32) -> [f32; INSTANCE_FLOATS] {
     let (sin, cos) = placement.rotation.to_radians().sin_cos();
     [
@@ -256,6 +301,8 @@ fn create_pipeline(
     shader: &wgpu::ShaderModule,
     name: &str,
     group: Option<&wgpu::BindGroupLayout>,
+    buffers: &[Option<wgpu::VertexBufferLayout>],
+    samples: u32,
 ) -> wgpu::RenderPipeline {
     let groups: Vec<_> = group.into_iter().map(Some).collect();
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -270,13 +317,7 @@ fn create_pipeline(
             module: shader,
             entry_point: Some(&format!("{name}_vertex")),
             compilation_options: Default::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: (INSTANCE_FLOATS * size_of::<f32>()) as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x2, 1 => Float32x2, 2 => Float32x4
-                ],
-            })],
+            buffers,
         },
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleStrip,
@@ -284,7 +325,7 @@ fn create_pipeline(
         },
         depth_stencil: None,
         multisample: wgpu::MultisampleState {
-            count: SAMPLES,
+            count: samples,
             ..Default::default()
         },
         fragment: Some(wgpu::FragmentState {
@@ -293,7 +334,7 @@ fn create_pipeline(
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: FORMAT,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                blend: (samples > 1).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),
