@@ -1,14 +1,18 @@
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tv_agent::art::Library;
+use tv_agent::launcher::{self, Options};
 use tv_agent::prove_return::{self, Case};
 use tv_agent::store::Online;
 use tv_agent::{folder_games, system};
 use tv_core::steam;
 
-const USAGE: &str =
-    "tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>";
+const USAGE: &str = "\
+tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--only <id>] [--offline] \
+[--log <file>]
+tv-agent list [--art]
+tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -29,6 +33,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         let at = args.iter().position(|arg| arg == name)?;
         args.get(at + 1).map(String::as_str)
     };
+    // Without a command, this is the launcher itself.
+    if args.first().is_none_or(|first| first.starts_with("--")) {
+        let folder = |name: &str| value(name).map(PathBuf::from);
+        let data = folder("--data").map_or_else(launcher::data_folder, Ok)?;
+        return launcher::run(Options {
+            steam: folder("--steam").or_else(system::steam_folder),
+            games: folder("--games").map_or_else(folder_games::roots, |games| vec![games]),
+            only: value("--only").map(str::to_owned),
+            offline: args.iter().any(|arg| arg == "--offline"),
+            log: folder("--log").unwrap_or_else(|| data.join("agent.log")),
+            data,
+        });
+    }
     let case = value("--case").and_then(Case::parse);
     let runs = value("--runs").and_then(|runs| runs.parse().ok());
     match (args.first().map(String::as_str), case, runs, value("--log")) {

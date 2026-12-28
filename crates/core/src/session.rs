@@ -10,7 +10,7 @@ const TIME_TO_APPEAR: Duration = Duration::from_secs(60);
 /// A small window that stays this long is taken as the game, such as a launcher of its own.
 const SMALL_WINDOW: Duration = Duration::from_secs(10);
 /// A game without processes for this long has ended, and is not just restarting.
-const GRACE: Duration = Duration::from_secs(5);
+pub const GRACE: Duration = Duration::from_secs(5);
 
 /// The largest window of the game right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +102,13 @@ impl Session {
                 };
                 Play::Open
             }
+        }
+    }
+
+    /// The game could not even be asked for, so there is nothing to wait for.
+    pub fn give_up(&mut self) {
+        if let State::Waiting { timed_out, .. } = &mut self.state {
+            *timed_out = true;
         }
     }
 
@@ -238,6 +245,19 @@ mod tests {
         let mut session = running();
         assert_eq!(session.play(s(2), "b"), Play::Busy);
         assert_eq!(session.play(s(2), "a"), Play::ShowGame);
+    }
+
+    #[test]
+    fn a_failure_to_open_is_a_timeout_at_once() {
+        let mut session = opening();
+        session.give_up();
+        assert_eq!(session.status(), Status::TimedOut("a".into()));
+        assert_eq!(session.update(s(70), false, Window::None), None);
+        assert_eq!(session.play(s(71), "a"), Play::Open);
+        // It means nothing for a game that is running.
+        let mut session = running();
+        session.give_up();
+        assert_eq!(session.status(), Status::Running("a".into()));
     }
 
     #[test]

@@ -4,6 +4,9 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VIRTUAL_KEY,
@@ -96,6 +99,25 @@ pub fn main_window(pids: &[u32]) -> Option<HWND> {
 unsafe extern "system" fn collect(window: HWND, windows: LPARAM) -> BOOL {
     unsafe { (*(windows.0 as *mut Vec<HWND>)).push(window) };
     true.into()
+}
+
+/// Width and height of a window and of the screen where it is.
+pub fn size_on_screen(window: HWND) -> ((i32, i32), (i32, i32)) {
+    let size = |rect: RECT| (rect.right - rect.left, rect.bottom - rect.top);
+    let mut rect = RECT::default();
+    let mut screen = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        // A window that closed meanwhile has no size.
+        let _ = GetWindowRect(window, &mut rect);
+        let _ = GetMonitorInfoW(
+            MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY),
+            &mut screen,
+        );
+    }
+    (size(rect), size(screen.rcMonitor))
 }
 
 fn area(window: HWND) -> i64 {

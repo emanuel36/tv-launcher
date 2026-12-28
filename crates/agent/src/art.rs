@@ -73,18 +73,17 @@ impl Library {
         prepared
     }
 
+    /// Whether `prepare` has anything to do.
+    pub fn is_due(&self, game: &Game) -> bool {
+        is_due(&self.info(game), now())
+    }
+
     /// Finds and prepares what is missing. It can take several seconds. `names` are those to look
     /// for in the store, from the best to the worst, for games that did not come from Steam.
     pub fn prepare(&self, game: &Game, names: &[String]) -> Prepared {
         let mut info = self.info(game);
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |now| now.as_secs());
-        let complete = info.cover_from_store && info.hero_from_store;
-        if info
-            .asked
-            .is_none_or(|asked| !complete && now.saturating_sub(asked) >= ASK_AGAIN)
-        {
+        let now = now();
+        if is_due(&info, now) {
             // If it cannot be saved, the art is missing and is tried again on the next start.
             let _ = self.update(game, names, &mut info, now);
         }
@@ -212,6 +211,18 @@ impl Library {
             .flat_map(|file| folders.iter().map(move |folder| folder.join(file)))
             .find(|file| file.is_file())
     }
+}
+
+/// In Unix seconds.
+fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| now.as_secs())
+}
+
+fn is_due(info: &Info, now: u64) -> bool {
+    let complete = info.cover_from_store && info.hero_from_store;
+    info.asked
+        .is_none_or(|asked| !complete && now.saturating_sub(asked) >= ASK_AGAIN)
 }
 
 /// Ends of the names of the files of each game.
@@ -534,6 +545,7 @@ mod tests {
         ] {
             let library = folders.library(store.clone());
             library.prepare(&game, &names);
+            assert_eq!(library.is_due(&game), again);
             let before = store.asked.get();
             library.prepare(&game, &names);
             assert_eq!(store.asked.get() > before, again);

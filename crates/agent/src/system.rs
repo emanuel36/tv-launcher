@@ -1,10 +1,13 @@
 //! Small questions to Windows.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HANDLE};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
-use windows::core::w;
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::{HSTRING, PCWSTR, Result, w};
 
 /// The folder where Steam is, if it is installed.
 pub fn steam_folder() -> Option<PathBuf> {
@@ -28,4 +31,27 @@ pub fn steam_folder() -> Option<PathBuf> {
     // Steam writes it with the slashes of other systems.
     let folder = PathBuf::from(text.trim_end_matches('\0').replace('/', r"\"));
     folder.is_dir().then_some(folder)
+}
+
+/// Marks this as the only copy of the launcher until the program ends. Returns `None` if there is
+/// another one.
+pub fn only_copy() -> Option<HANDLE> {
+    let mutex = unsafe { CreateMutexW(None, false, w!(r"Local\TvLauncherAgent")) }.ok()?;
+    // Windows gives the same mutex to both, and only this tells them apart.
+    (unsafe { GetLastError() } != ERROR_ALREADY_EXISTS).then_some(mutex)
+}
+
+/// Opens a program in its own folder, as a double click does. Windows may ask for permission.
+pub fn open_program(program: &Path) -> Result<()> {
+    let file = HSTRING::from(program);
+    let folder = HSTRING::from(program.parent().unwrap_or(Path::new("")));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC,
+        lpFile: PCWSTR(file.as_ptr()),
+        lpDirectory: PCWSTR(folder.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut info) }
 }
