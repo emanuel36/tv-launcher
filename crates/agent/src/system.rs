@@ -3,9 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use tv_core::texts::Language;
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HANDLE, POINT,
 };
+use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
@@ -13,13 +15,18 @@ use windows::Win32::System::Power::{
     ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
-use windows::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows::Win32::System::Threading::{
+    CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE, SetProcessShutdownParameters,
+};
 use windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTimePrecise;
 use windows::Win32::UI::Shell::{
     SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SW_SHOWNORMAL};
-use windows::core::{HSTRING, PCWSTR, Result, w};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetSystemMetrics, MB_ICONERROR, MB_SETFOREGROUND, MessageBoxW, SM_SHUTTINGDOWN,
+    SW_SHOWNORMAL,
+};
+use windows::core::{HSTRING, PCWSTR, PWSTR, Result, w};
 
 /// The folder where Steam is, if it is installed.
 pub fn steam_folder() -> Option<PathBuf> {
@@ -70,6 +77,38 @@ pub fn only_copy() -> Option<HANDLE> {
     let mutex = unsafe { CreateMutexW(None, false, w!(r"Local\TvLauncherAgent")) }.ok()?;
     // Windows gives the same mutex to both, and only this tells them apart.
     (unsafe { GetLastError() } != ERROR_ALREADY_EXISTS).then_some(mutex)
+}
+
+/// Whether Windows is ending, even if it did not tell this program yet.
+pub fn is_ending() -> bool {
+    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
+}
+
+/// Asks Windows to end this program after the others, as one of them may still stop it.
+pub fn end_after_others() {
+    // The others have 0x280. Without it, the order is just not known.
+    let _ = unsafe { SetProcessShutdownParameters(0x1FF, 0) };
+}
+
+/// The language that Windows is shown in, or English if the launcher does not have it.
+pub fn language() -> Language {
+    let mut names = [0u16; 256];
+    let (mut count, mut length) = (0, names.len() as u32);
+    let names_at = Some(PWSTR(names.as_mut_ptr()));
+    let found = unsafe {
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, names_at, &mut length)
+    };
+    let first = names.split(|unit| *unit == 0).next().unwrap_or_default();
+    match found {
+        Ok(()) => Language::from_locale(&String::from_utf16_lossy(first)),
+        Err(_) => Language::default(),
+    }
+}
+
+/// Shows an error to whoever started a program without a console, and waits for the answer.
+pub fn show_error(text: &str) {
+    let flags = MB_ICONERROR | MB_SETFOREGROUND;
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("TV Launcher"), flags) };
 }
 
 /// Whether there is a copy of the launcher.

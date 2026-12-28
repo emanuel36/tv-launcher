@@ -1013,7 +1013,7 @@ the user agrees. For session B, write the controller and the connection; for D, 
 | A4 | partial | `Playtime` and `LastPlayed` found in localconfig.vdf. For one game its date was 3 days older than `LastPlayed` in the appmanifest | Proposed: hours from localconfig.vdf, date from the newest of the two files |
 | A5 | pass | The Start menu has no shortcut for the 2 games without a store; both are found in `C:\Games`, where the largest .exe is the game once installers, uninstallers and anti-cheat are ignored. The Start menu and the installed list give 12 programs more, in 0.23 s with the games | The game folders come first. Store apps are not listed, as they have no program to watch |
 | A6 | partial | Icons are really 256x256 and product names are exact. Both games without a store get the exact name, cover and background from the Steam store. A game that is not found shows a card with a color and no name. SteamGridDB not tested, as it needs a key | Search Steam first and make the SteamGridDB key optional. Icons as covers: phase 6 |
-| A7 | | | |
+| A7 | partial | The row of the settings put the program in the Run key and took it out, with its path in quotes; turned off in Windows, it shows as off. `tv-launcher.exe` has no console | Run key of the user. Left: a real sign-in |
 | B1 | partial | GameSir-vendor pad (VID 3537, PID 1098) on USB, very probably its 2.4 GHz dongle. Windows calls it "Xbox 360 Controller for Windows"; the real model is not exposed. Buttons not pressed yet | Proposed: show "Xbox controller". Model to be confirmed by the user |
 | B2 | fail | Same pad. XInput: wired, full. Windows.Gaming.Input: 1000 of 1000, which looks like a placeholder. No battery property in Windows | Proposed: treat XInput "wired" as "no battery information" and show only the icon. SDL would probably report a false 100% |
 | B3 | partial | Same pad. Seen as wired USB; only the text "2.4G" suggests a dongle. No charging state | Proposed: leave connection and charging out when unknown |
@@ -1049,10 +1049,10 @@ the user agrees. For session B, write the controller and the connection; for D, 
 | E2 | partial | Compared with the prototype in pictures: real art of the 3 installed games, a white cover, a game without art, and the art growing to the full screen, in three languages. Slint turns off its own animations when "Animation effects" is off in Windows, as on this PC | Animations follow a clock of the launcher. To confirm: the user's opinion. HDR and bands on the TV: phase 5 |
 | E3 | partial | Every screen seen at 1920x1080 in the three languages, with normal and large text: nothing cut, and long names end in "…" | To see from the couch: the size of the text and the edges of the TV |
 | E4 | pass | Each of the 13 settings with values went through all of them in the open launcher, and each change was saved at once, 2 of 2. The language is that of the display of Windows | The font is Segoe UI, which every Windows 11 has |
-| E5 | | | |
+| E5 | partial | Agent alone: 13 MB in use, 0.13% of one core. Interface still: no processor use, 145 MB, and 111 MB of graphics memory on a small screen. From the call to the first image: 0.7 s | Left: graphics memory at 4K, and the same scene of a game with and without the launcher |
 | E6 | partial | A sound of 60 ms, made in memory, was asked for at each press while the option was on | Off by default. To hear: the delay on the TV |
-| F1 | partial | S3 is available; hibernation is off, so sleep cannot become hibernation | Still to test the call |
+| F1 | partial | S3 is available; hibernation is off, so sleep cannot become hibernation. The menu asked for sleep 1 s after the buttons were released, 2 of 2, and Windows gives the right to do it | Left: a real sleep |
 | F2 | partial | Windows does not ask for sign-in after sleep on mains power | Waking with the controller still to test |
-| F3 | | | |
-| F4 | | | |
-| F5 | | | |
+| F3 | partial | The menu asked to shut down, 2 of 2. With a game open it asked first, and Cancel did nothing | Left: a real shutdown |
+| F4 | partial | Installed with another name, installed again over the running launcher and uninstalled from the installed copy, 2 of 2: both programs, the shortcut and the start with Windows came and went, and the choice of the user and the data stayed | `tv-launcher --install`, without an installer. Left: a copy downloaded with a browser |
+| F5 | pass | A program that saved the settings without pause was ended 50 times, 2 of 2: the file was always whole, and the next one could save | A new file renamed over the old one |

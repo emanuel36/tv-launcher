@@ -26,8 +26,8 @@ impl SettingsFile {
         files::load(&self.0)
     }
 
-    /// Changes what is in the file now, and returns the result. If it cannot be read or written, the
-    /// file stays as it was.
+    /// Changes what is in the file now, and returns the result. If it cannot be read or written,
+    /// the file stays as it was.
     pub fn change(&self, change: impl FnOnce(&mut Settings)) -> io::Result<Settings> {
         let _turn = Turn::wait();
         let before: Settings = files::read(&self.0)?;

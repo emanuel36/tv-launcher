@@ -51,6 +51,8 @@ pub(super) struct Tv {
     pub is_away: bool,
     /// The interface was in front when its display left.
     was_in_front: bool,
+    /// Until when the PC counts as just awake.
+    woken_until: Duration,
 }
 
 impl Tv {
@@ -79,6 +81,7 @@ impl Tv {
             mouse: MouseAway::default(),
             is_away: false,
             was_in_front: false,
+            woken_until: Duration::ZERO,
         };
         tv.meet(active.into_iter().map(|screen| screen.display).collect());
         tv
@@ -151,9 +154,6 @@ impl Launcher {
             News::Kept => {
                 self.log("Windows goes on");
                 self.is_ending = false;
-                if self.ui.is_none() && !self.has_exited && self.current.is_none() {
-                    self.restart_ui();
-                }
             }
             News::Woke => self.wake_up(),
             // The main loop takes it, as it ends the program.
@@ -165,19 +165,28 @@ impl Launcher {
                 self.log(format!("{count} displays, with a chosen one: {has_chosen}"));
                 self.send_settings();
                 self.follow_tv(None);
+                self.apply_after_waking();
                 self.fill_screen();
             }
         }
     }
 
-    /// The PC slept. The display may have another mode, and the controllers are found again.
-    fn wake_up(&mut self) {
-        self.log("the PC woke up");
-        self.next_search = Duration::ZERO;
+    /// A TV that wakes up may come back with another mode, or not be ready the first time.
+    fn apply_after_waking(&mut self) {
+        if self.now() >= self.tv.woken_until {
+            return;
+        }
         if let Some(id) = self.tv.session.display().map(str::to_owned) {
             let only_sound = self.current.is_some();
             let _ = self.tv.orders.send(Order::Apply { id, only_sound });
         }
+    }
+
+    /// The PC slept, so the controllers are found again. The displays come later.
+    fn wake_up(&mut self) {
+        self.log("the PC woke up");
+        self.next_search = Duration::ZERO;
+        self.tv.woken_until = self.now() + tv::EARLY;
         if self.was_in_front {
             self.come(Asked::ByItself);
         }
@@ -270,6 +279,9 @@ impl Launcher {
             self.close_ui();
         }
         self.has_exited = false;
+        if !self.may_open() {
+            return;
+        }
         if self.ui.is_some() {
             self.come(Asked::ByItself);
         } else {

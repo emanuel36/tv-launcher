@@ -1,6 +1,5 @@
 //! Asks a game to close, sees whether it asks something back, and ends it if the user wants to.
 
-use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -8,7 +7,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{IsHungAppWindow, PostMessageW, WM_CLOSE};
 
 use crate::foreground::{main_window, size_on_screen, windows_of};
-use crate::processes::{end_if_inside, pids_in_folder};
+use crate::processes::{Place, end_if_of};
 
 /// Smaller windows have nothing for the user to read.
 const SMALLEST_QUESTION: i32 = 200;
@@ -59,17 +58,17 @@ fn is_question(before: &[isize], window: isize, (width, height): (i32, i32)) -> 
     !before.contains(&window) && width >= SMALLEST_QUESTION && height >= SMALLEST_QUESTION
 }
 
-/// Ends every process of the game in this folder, without saving anything.
-pub fn force(folder: &Path) -> Result<(), Denied> {
-    let pids = pids_in_folder(folder).map_err(|_| Denied)?;
+/// Ends every process of the game, without saving anything.
+pub fn force(place: &Place) -> Result<(), Denied> {
+    let pids = place.pids().map_err(|_| Denied)?;
     // Goes through all of them, as ending one may take others along.
     let refused: Vec<u32> = pids
         .into_iter()
-        .filter(|pid| !end_if_inside(*pid, folder))
+        .filter(|pid| !end_if_of(*pid, place))
         .collect();
     let start = Instant::now();
     loop {
-        let left = pids_in_folder(folder).map_err(|_| Denied)?;
+        let left = place.pids().map_err(|_| Denied)?;
         if !refused.iter().any(|pid| left.contains(pid)) {
             return Ok(());
         }
@@ -82,10 +81,10 @@ pub fn force(folder: &Path) -> Result<(), Denied> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::process::{Command, Stdio};
 
     use super::*;
-    use crate::processes::real_path;
 
     #[test]
     fn a_new_window_is_a_question() {
@@ -108,14 +107,14 @@ mod tests {
             game.args(["-n", "60", "127.0.0.1"]).stdout(Stdio::null());
             game.spawn().unwrap()
         });
-        let real = real_path(&folder);
-        assert_eq!(pids_in_folder(&real).unwrap().len(), 2);
-        assert_eq!(force(&real), Ok(()));
+        let place = Place::new(&folder, &[]);
+        assert_eq!(place.pids().unwrap().len(), 2);
+        assert_eq!(force(&place), Ok(()));
         for game in &mut games {
             assert_eq!(game.wait().unwrap().code(), Some(1));
         }
         // Nothing left to end.
-        assert_eq!(force(&real), Ok(()));
+        assert_eq!(force(&place), Ok(()));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

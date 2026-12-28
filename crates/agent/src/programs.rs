@@ -24,6 +24,7 @@ use windows::Win32::UI::Shell::{
 use windows::core::{HSTRING, Interface, PWSTR, Result};
 
 use crate::folder_games::{FolderGame, ROOTS, is_game_program, is_program, product_name};
+use crate::startup::PROGRAM;
 
 /// Levels of folders of the Start menu that are read.
 const MENU_DEPTH: usize = 4;
@@ -215,7 +216,7 @@ fn is_wanted(name: &str, program: &Path) -> bool {
         && !is_of_windows(program)
         && !path.contains(r"\steamapps\")
         && !path.contains(r"\windowsapps\")
-        && !["steam.exe", "tv-agent.exe", "tv-ui.exe"].contains(&file.as_str())
+        && !["steam.exe", "tv-agent.exe", "tv-ui.exe", PROGRAM].contains(&file.as_str())
         && !TOOLS
             .iter()
             .any(|tool| name.contains(tool) || file.contains(tool))
@@ -441,6 +442,14 @@ mod tests {
         assert!(!is_wanted("Uninstall Doom", &own));
         assert!(!is_wanted("Doom Help", &own));
         assert!(!is_wanted("Doom", Path::new(r"D:\missing\doom.exe")));
+        // The shortcut that installing the launcher creates.
+        let root = std::env::temp_dir().join(format!("tv-own-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let launcher = root.join("tv-launcher.exe");
+        fs::write(&launcher, "").unwrap();
+        let is_listed = is_wanted("TV Launcher", &launcher);
+        fs::remove_dir_all(&root).unwrap();
+        assert!(!is_listed);
     }
 
     #[test]

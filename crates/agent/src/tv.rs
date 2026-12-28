@@ -30,7 +30,7 @@ use crate::sound::{self, Sound};
 /// Windows tells of a change several times in a row.
 const SETTLE: Duration = Duration::from_secs(1);
 /// After signing in, a display may be ready later without any notice.
-const EARLY: Duration = Duration::from_secs(60);
+pub const EARLY: Duration = Duration::from_secs(60);
 const LOOK_EARLY: Duration = Duration::from_secs(2);
 /// The sound of a display may be ready after its picture.
 const FIND_SOUND: Duration = Duration::from_secs(20);
@@ -268,7 +268,7 @@ impl<T: Fn(News)> Worker<T> {
         let with_sound = self.session.as_mut().filter(|it| it.output.is_some());
         if let Some(session) = with_sound {
             session.output = None;
-            session.finding = Some((now + FIND_SOUND, now + TRY_SOUND));
+            session.finding = Some((now + EARLY, now + TRY_SOUND));
         }
         (self.tell)(News::Woke);
     }

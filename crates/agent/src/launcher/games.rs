@@ -11,7 +11,7 @@ use tv_core::steam;
 use super::{Event, Launcher, Options, log_name};
 use crate::art::Library;
 use crate::folder_games::{self, FolderGame};
-use crate::processes::{is_inside, real_path};
+use crate::processes::{Place, is_inside, real_path};
 use crate::{browse, icons, programs};
 
 /// Something that was found on this PC.
@@ -25,6 +25,8 @@ pub(super) struct Listed {
     is_game: bool,
     /// Its folder is in a place only for games, so everything in it is of this game.
     owns_folder: bool,
+    /// Programs of others in its folder, which are not followed nor closed with it.
+    others: Vec<PathBuf>,
     /// The user added it by hand, so it is there even without the games of Steam.
     is_by_hand: bool,
     /// It was not there when the launcher started, and whether a search already told it.
@@ -40,6 +42,7 @@ impl Listed {
             names: found.names,
             is_game,
             owns_folder: is_game,
+            others: Vec::new(),
             is_by_hand: false,
             is_new: false,
             is_told: false,
@@ -141,8 +144,7 @@ fn find(places: &Places, added: &[PathBuf]) -> Vec<Listed> {
     all
 }
 
-/// Programs that share a folder are followed each by its own file, as the folder can be closed by
-/// force.
+/// Tells each program which ones in its folder are of others.
 fn separate(all: &mut [Listed]) {
     let programs: Vec<PathBuf> = all.iter().filter_map(Listed::program).cloned().collect();
     for listed in all.iter_mut().filter(|it| !it.owns_folder) {
@@ -150,9 +152,7 @@ fn separate(all: &mut [Listed]) {
             continue;
         };
         let is_other = |it: &&PathBuf| **it != own && is_inside(&listed.game.folder, it);
-        if programs.iter().any(|it| is_other(&it)) {
-            listed.game.folder = own;
-        }
+        listed.others = programs.iter().filter(is_other).cloned().collect();
     }
 }
 
@@ -244,6 +244,12 @@ impl Launcher {
     pub(super) fn game(&self, id: &str) -> Option<Game> {
         let listed = self.all.iter().find(|it| it.game.id == id);
         listed.map(|it| it.game.clone())
+    }
+
+    /// What belongs to a game.
+    pub(super) fn place(&self, game: &Game) -> Place {
+        let listed = self.all.iter().find(|it| it.game.id == game.id);
+        Place::new(&game.folder, listed.map_or(&[], |it| &it.others))
     }
 
     pub(super) fn game_folders(&self) -> Vec<PathBuf> {
@@ -604,7 +610,7 @@ mod tests {
     }
 
     #[test]
-    fn programs_that_share_a_folder_are_followed_alone() {
+    fn programs_that_share_a_folder_know_each_other() {
         let mut all = vec![program("b")];
         let doom = add(&mut all, r"D:\Retro\Doom\doom.exe");
         assert_eq!(all[1].game.folder, Path::new(r"D:\Retro\Doom"));
@@ -616,19 +622,18 @@ mod tests {
         };
         assert_eq!(all.len(), 3);
         assert_eq!(opens(&all[1]), Path::new(r"D:\Retro\Doom\doom.exe"));
-        assert_eq!(all[1].game.folder, opens(&all[1]));
-        assert_eq!(all[2].game.folder, Path::new(r"D:\Retro\Doom\quake.exe"));
-        // The folder of a place for games stays whole.
-        assert_eq!(all[0].game.folder, Path::new(r"D:\Games\b"));
+        assert_eq!(all[1].others, [opens(&all[2])]);
+        assert_eq!(all[2].others, [opens(&all[1])]);
+        assert!(all[0].others.is_empty());
     }
 
     #[test]
-    fn a_folder_with_the_program_of_another_is_not_of_one() {
+    fn a_program_below_is_of_another() {
         let mut all = Vec::new();
         add(&mut all, r"D:\Retro\Doom\doom.exe");
         add(&mut all, r"D:\Retro\Doom\tools\quake.exe");
-        assert_eq!(all[0].game.folder, Path::new(r"D:\Retro\Doom\doom.exe"));
-        assert_eq!(all[1].game.folder, Path::new(r"D:\Retro\Doom\tools"));
+        assert_eq!(all[0].others, [Path::new(r"D:\Retro\Doom\tools\quake.exe")]);
+        assert!(all[1].others.is_empty());
     }
 
     #[test]

@@ -14,12 +14,13 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::core::{HSTRING, Interface};
 
+use crate::processes::{is_inside, real_path};
 use crate::signals::{self, Signal};
 use crate::startup::{PROGRAM, Startup};
 use crate::system;
 
-/// Everything that the launcher needs.
-const FILES: [&str; 2] = [PROGRAM, "tv-ui.exe"];
+/// Everything that the launcher needs. With the last one, it is installed.
+const FILES: [&str; 2] = ["tv-ui.exe", PROGRAM];
 
 /// How long the launcher has to end, and the files to be free.
 const END: Duration = Duration::from_secs(10);
@@ -54,6 +55,16 @@ impl Places {
         self.programs.join(PROGRAM)
     }
 
+    /// Whether a program is the installed one.
+    pub fn has(&self, program: &Path) -> bool {
+        is_inside(&real_path(&self.programs), &real_path(program))
+    }
+
+    /// Where a file waits for the others before it takes the place of the old one.
+    fn new_file(&self, name: &str) -> PathBuf {
+        self.programs.join(name).with_extension("new")
+    }
+
     fn shortcut(&self) -> PathBuf {
         self.menu.join(format!("{}.lnk", self.name))
     }
@@ -66,8 +77,9 @@ impl Places {
 /// Asks the launcher that is running to end, and waits for it.
 pub fn stop() -> Outcome<()> {
     let start = Instant::now();
-    signals::send(Signal::Quit);
     while system::is_running() {
+        // Again each time, as one that is still starting does not hear it.
+        signals::send(Signal::Quit);
         if start.elapsed() > END {
             return Err("the launcher did not end".into());
         }
@@ -76,27 +88,30 @@ pub fn stop() -> Outcome<()> {
     Ok(())
 }
 
+/// Whether everything to install is in this folder.
+pub fn check(from: &Path) -> Outcome<()> {
+    match FILES.iter().find(|name| !from.join(name).is_file()) {
+        Some(name) => Err(format!("{name} is not in the folder of this program").into()),
+        None => Ok(()),
+    }
+}
+
 /// Copies the launcher from this folder, or updates it. Only the first time it is set to start with
 /// Windows, as the user may have changed that since.
 pub fn install(from: &Path, places: &Places) -> Outcome<()> {
-    for name in FILES {
-        if !from.join(name).is_file() {
-            return Err(format!("{name} is not in the folder of this program").into());
-        }
-    }
+    check(from)?;
     let is_first = !places.program().is_file();
     fs::create_dir_all(&places.programs)?;
     // All of them are there before any is replaced.
-    let new = |name: &str| places.programs.join(name).with_extension("new");
     for name in FILES {
-        fs::copy(from.join(name), new(name))?;
-    }
-    for name in FILES {
-        insist(|| fs::rename(new(name), places.programs.join(name)))?;
+        fs::copy(from.join(name), places.new_file(name))?;
     }
     create_shortcut(&places.shortcut(), &places.program())?;
     if is_first {
         places.startup().set(true)?;
+    }
+    for name in FILES {
+        insist(|| fs::rename(places.new_file(name), places.programs.join(name)))?;
     }
     Ok(())
 }
@@ -107,6 +122,8 @@ pub fn uninstall(places: &Places) -> Outcome<()> {
     remove(&places.shortcut())?;
     for name in FILES {
         remove(&places.programs.join(name))?;
+        // An update that did not end leaves it.
+        remove(&places.new_file(name))?;
     }
     // Anything else in it is not of the launcher, and then it stays.
     let _ = fs::remove_dir(&places.programs);
@@ -117,7 +134,7 @@ pub fn uninstall(places: &Places) -> Outcome<()> {
 /// that was needed.
 pub fn leave_to_copy(places: &Places, args: &[String]) -> Outcome<bool> {
     let own = std::env::current_exe()?;
-    if own.parent() != Some(places.programs.as_path()) {
+    if !places.has(&own) {
         return Ok(false);
     }
     let copy = std::env::temp_dir().join("tv-launcher-uninstall.exe");
@@ -133,16 +150,17 @@ fn remove(file: &Path) -> io::Result<()> {
     })
 }
 
-/// A program is in use for a moment after it ends.
+/// Access denied, a sharing violation or a lock.
+fn is_in_use(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// A program is in use for a moment after it ends, or while an antivirus looks at it.
 fn insist(act: impl Fn() -> io::Result<()>) -> io::Result<()> {
     let start = Instant::now();
     loop {
         match act() {
-            Err(error)
-                if error.kind() == io::ErrorKind::PermissionDenied && start.elapsed() < END =>
-            {
-                sleep(POLL);
-            }
+            Err(error) if is_in_use(&error) && start.elapsed() < END => sleep(POLL),
             outcome => return outcome,
         }
     }
@@ -221,6 +239,9 @@ mod tests {
         assert!(test.places.startup().is_on());
         let (program, _) = programs::target(&test.places.shortcut()).unwrap();
         assert_eq!(program, test.places.program());
+        let other_case = test.places.program().to_string_lossy().to_uppercase();
+        assert!(test.places.has(Path::new(&other_case)));
+        assert!(!test.places.has(&test.root.join("build").join(PROGRAM)));
     }
 
     #[test]
@@ -247,6 +268,21 @@ mod tests {
         fs::write(test.places.programs.join("notes.txt"), "mine").unwrap();
         uninstall(&test.places).unwrap();
         assert_eq!(test.installed(), ["notes.txt"]);
+    }
+
+    #[test]
+    fn an_install_that_failed_is_still_the_first() {
+        let test = Test::new("again");
+        // A file where the folder of the shortcut should be.
+        fs::write(&test.places.menu, "").unwrap();
+        assert!(install(&test.build("one"), &test.places).is_err());
+        fs::remove_file(&test.places.menu).unwrap();
+        install(&test.build("one"), &test.places).unwrap();
+        assert!(test.places.startup().is_on());
+        // What another one left half done goes away too.
+        fs::write(test.places.programs.join("tv-ui.new"), "half").unwrap();
+        uninstall(&test.places).unwrap();
+        assert!(!test.places.programs.exists());
     }
 
     #[test]

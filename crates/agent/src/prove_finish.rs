@@ -1,5 +1,6 @@
-//! Proves on this PC the parts that change it for good, without doing so: what would put it to sleep
-//! goes to a file, and the registry and the Start menu get a name of the proof (checks F1 to F5).
+//! Proves on this PC the parts that change it for good, without doing so: what would put it to
+//! sleep goes to a file, and the registry and the Start menu get a name of the proof (checks F1 to
+//! F5).
 
 use std::error::Error;
 use std::fs;
@@ -252,6 +253,19 @@ fn install_and_remove(places: &Places) -> Outcome<()> {
     let first = running()?;
     expect("it starts with Windows", entry.is_on())?;
     expect("the shortcut is there", shortcut.is_file())?;
+
+    // One without the interface next to it changes nothing.
+    let half = root.join("half");
+    fs::create_dir_all(&half)?;
+    fs::copy(build.join(PROGRAM), half.join(PROGRAM))?;
+    expect(
+        "half of it fails",
+        run(half.join(PROGRAM), "--install").is_err(),
+    )?;
+    expect(
+        "the same one runs",
+        running()? == first && system::is_running(),
+    )?;
 
     // The user turned it off, and an update keeps that.
     entry.set(false)?;

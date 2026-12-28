@@ -47,6 +47,8 @@ pub enum Text {
     SleepQuestion,
     ShutDownQuestion,
     OpenMayLoseProgress(String),
+    NotInstalled,
+    NotRemoved,
     ExitLauncher,
     Cancel,
     StillOpening(String),
@@ -108,6 +110,19 @@ pub fn text(language: Language, text: &Text) -> String {
             "{} is open. Unsaved progress may be lost.",
             "{} está aberto. O progresso não salvo pode se perder.",
             "{} está abierto. Se puede perder el progreso no guardado.",
+        ),
+        Text::NotInstalled => (
+            "The launcher was not installed. Keep its two programs in the same folder and try \
+             again.",
+            "O launcher não foi instalado. Deixe os dois programas dele na mesma pasta e tente \
+             de novo.",
+            "El launcher no se instaló. Deja sus dos programas en la misma carpeta y vuelve a \
+             intentarlo.",
+        ),
+        Text::NotRemoved => (
+            "The launcher was not completely removed. Try again.",
+            "O launcher não foi removido por completo. Tente de novo.",
+            "El launcher no se eliminó por completo. Vuelve a intentarlo.",
         ),
         Text::ExitLauncher => (
             "Exit the launcher",
@@ -356,6 +371,8 @@ mod tests {
             Text::ShutDown,
             Text::SleepQuestion,
             Text::ShutDownQuestion,
+            Text::NotInstalled,
+            Text::NotRemoved,
             Text::ExitLauncher,
             Text::Cancel,
             Text::WaitForIt,

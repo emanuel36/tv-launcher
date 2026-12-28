@@ -135,6 +135,7 @@ pub fn run(options: Options) -> Outcome<()> {
         };
     };
     fs::create_dir_all(&options.data)?;
+    system::end_after_others();
     let mut launcher = Launcher::new(options)?;
     let sender = launcher.sender.clone();
     signals::listen(move |signal| {
@@ -227,6 +228,8 @@ struct Launcher {
     power: Option<Pending>,
     /// Windows is ending, so nothing opens by itself.
     is_ending: bool,
+    /// The interface was to open meanwhile, and does so if Windows goes on.
+    opens_later: bool,
     tv: Tv,
 }
 
@@ -297,6 +300,7 @@ impl Launcher {
             ),
             power: None,
             is_ending: false,
+            opens_later: false,
             tv: Tv::start(&options, tv_sender),
             options,
         })
@@ -324,6 +328,7 @@ impl Launcher {
                 } else if self.tries > 0
                     || self.current.is_some()
                     || self.power.is_some()
+                    || self.opens_later
                     || self.tv.session.is_waiting()
                 {
                     LOOK
@@ -363,6 +368,7 @@ impl Launcher {
             self.follow_mouse(in_front);
             self.read_pads(in_front);
             self.follow_power();
+            self.open_later();
             self.give_front();
             self.update_cover();
             if self.current.is_some() && self.now() >= self.next_watch {
@@ -522,10 +528,29 @@ impl Launcher {
         Ok(())
     }
 
+    /// Whether the interface may open by itself, which it does not while Windows ends. Windows may
+    /// end the interface or the game before it tells this program.
+    fn may_open(&mut self) -> bool {
+        let may = !self.is_ending && !system::is_ending();
+        self.opens_later |= !may;
+        may
+    }
+
+    /// Opens what had to wait, if Windows did not end after all.
+    fn open_later(&mut self) {
+        if !self.opens_later || !self.may_open() {
+            return;
+        }
+        self.opens_later = false;
+        if self.ui.is_none() && !self.has_exited && self.current.is_none() {
+            self.restart_ui();
+        }
+    }
+
     /// Opens the interface after it closed by itself. If that keeps happening, waits for the user
     /// to call it, as nothing else would answer the controller.
     fn restart_ui(&mut self) {
-        if self.is_ending {
+        if !self.may_open() {
             return;
         }
         let outcome = match self.restarts.allow(self.now()) {

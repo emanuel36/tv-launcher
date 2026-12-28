@@ -139,3 +139,21 @@ not reviewed these yet:
 5. **Battery:** four levels instead of a percentage, and no time left. Windows gives nothing else.
 6. **Covers without art:** the row shows the icon, and Choose games the icon and the name.
 7. **Best mode and HDR** act at once when turned on, and in the next session when turned off.
+8. **Adding by hand:** the cover of a program outside the folders of games shows only after adding,
+   so that no name is sent just by looking. A Steam game added by hand stays with Steam turned off.
+9. **Programs that share a folder** are not closed with each other, as Force close ends everything
+   else in the folder of a game.
+
+## Sleep, startup and installation
+
+Decided while writing and building phase 7, without stops, and not reviewed by the user yet:
+
+1. **`tv-launcher.exe`,** without a console, is what is installed. `tv-agent.exe` has the commands.
+2. **Sleep and shut down** wait until the buttons are released and 1 s more, as letting go of one
+   could wake the PC. Only programs that no longer answer are forced to close.
+3. **Time asleep** does not count as time played.
+4. **After waking up,** the display and its sound are looked for again for a minute.
+5. **Start with Windows** is kept only by Windows, so turning it off there shows as off. Installing
+   turns it on the first time.
+6. **Installing** is a command, `tv-launcher --install`, without an installer. Uninstalling leaves
+   the settings.

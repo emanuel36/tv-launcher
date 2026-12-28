@@ -35,11 +35,20 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
     if has("--install") {
         let places = Places::of_user(name)?;
         let own = std::env::current_exe()?;
-        install::stop()?;
-        install::install(own.parent().ok_or("no folder")?, &places)?;
-        let others = args.iter().filter(|arg| *arg != "--install");
-        Command::new(places.program()).args(others).spawn()?;
-        return Ok(());
+        let from = own.parent().ok_or("no folder")?;
+        // The installed one has nothing to install, and only opens.
+        let is_new = !places.has(&own);
+        if is_new {
+            install::check(from)?;
+            install::stop()?;
+        }
+        let outcome = is_new.then(|| install::install(from, &places));
+        // Even after an error, the one that was there goes on.
+        if places.program().is_file() {
+            let others = args.iter().filter(|arg| *arg != "--install");
+            Command::new(places.program()).args(others).spawn()?;
+        }
+        return outcome.unwrap_or(Ok(()));
     }
     if has("--uninstall") {
         let places = Places::of_user(name)?;
