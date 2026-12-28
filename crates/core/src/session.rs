@@ -264,6 +264,36 @@ impl Session {
         }
     }
 }
+/// Decides whether the opening screen stays above the other windows, such as those that Steam shows
+/// while it opens a game. One that stays for long may be asking something, so it is let through.
+#[derive(Debug, Default)]
+pub struct Cover {
+    /// The window under the screen, and since when.
+    other: Option<(isize, Duration)>,
+    gave_up: bool,
+}
+
+impl Cover {
+    const LONGEST: Duration = Duration::from_secs(10);
+
+    /// `opening` is whether the user watches a game open, and `other` is the window that has the
+    /// front instead of the interface.
+    pub fn update(&mut self, now: Duration, opening: bool, other: Option<isize>) -> bool {
+        if !opening {
+            *self = Self::default();
+            return false;
+        }
+        self.other = other.map(|window| match self.other {
+            Some((same, since)) if same == window => (same, since),
+            _ => (window, now),
+        });
+        self.gave_up |= self
+            .other
+            .is_some_and(|(_, since)| now.saturating_sub(since) >= Self::LONGEST);
+        !self.gave_up
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Change::*;
@@ -486,5 +516,22 @@ mod tests {
         let mut session = running();
         assert!(session.close(s(20), None));
         assert!(!session.close(s(21), None));
+    }
+
+    #[test]
+    fn covers_for_ten_seconds() {
+        let mut cover = Cover::default();
+        assert!(!cover.update(s(0), false, Some(1)));
+        assert!(cover.update(s(1), true, None));
+        assert!(cover.update(s(2), true, Some(1)));
+        // Another window starts the count again.
+        assert!(cover.update(s(8), true, Some(2)));
+        assert!(cover.update(s(17), true, Some(2)));
+        assert!(!cover.update(s(18), true, Some(2)));
+        // It stays uncovered, whatever comes to the front, until the next game.
+        assert!(!cover.update(s(19), true, Some(3)));
+        assert!(!cover.update(s(20), true, None));
+        assert!(!cover.update(s(21), false, None));
+        assert!(cover.update(s(22), true, Some(2)));
     }
 }

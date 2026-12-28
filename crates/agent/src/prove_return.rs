@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, PostMessageW, SetCursorPos, WM_CLOSE, WindowFromPoint,
 };
 
-use crate::foreground::{bring_to_front, foreground, main_window, process_of};
+use crate::foreground::{Asked, bring_to_front, foreground, main_window, process_of};
 use crate::processes::pids_in_folder;
 
 /// Name of each copy of the fake window.
@@ -68,7 +68,7 @@ pub fn bring_back(window: isize) -> Outcome<()> {
     let game_pids: Result<Vec<u32>, _> = line.split_whitespace().map(str::parse).collect();
     println!(
         "{:?}",
-        bring_to_front(HWND(window as *mut _), &game_pids?, &[])
+        bring_to_front(HWND(window as *mut _), &game_pids?, &[], Asked::ByItself).method
     );
     Ok(())
 }
