@@ -16,8 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetShellWindow,
     GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST,
     HWND_TOPMOST, IsIconic, IsWindowVisible, SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindowAsync,
-    WINDOWPLACEMENT, WS_CAPTION, WS_EX_TOPMOST,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+    ShowWindowAsync, WINDOWPLACEMENT, WS_CAPTION, WS_EX_TOPMOST,
 };
 use windows::core::BOOL;
 
@@ -134,6 +134,29 @@ pub fn bring_to_front(target: HWND, game_pids: &[u32], games: &[PathBuf], asked:
     Attempt { method, minimized }
 }
 
+/// Takes a window out of the way.
+pub fn minimize(window: HWND) {
+    let _ = unsafe { ShowWindowAsync(window, SW_MINIMIZE) };
+}
+
+/// Makes a window cover its screen again, after the screen changed its size. Returns whether it had
+/// to change.
+pub fn fill_screen(window: HWND) -> bool {
+    let (rect, screen) = (rect_of(window), screen_of(window));
+    if rect == screen || unsafe { IsIconic(window) }.as_bool() {
+        return false;
+    }
+    let (width, height) = (screen.right - screen.left, screen.bottom - screen.top);
+    let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+    unsafe { SetWindowPos(window, None, screen.left, screen.top, width, height, flags) }.is_ok()
+}
+
+/// Corner of the screen where a window is.
+pub fn corner_of(window: HWND) -> (i32, i32) {
+    let screen = screen_of(window);
+    (screen.left, screen.top)
+}
+
 /// Brings back a window that was minimized.
 pub fn restore(window: HWND) {
     let _ = unsafe { ShowWindowAsync(window, SW_RESTORE) };
@@ -220,6 +243,11 @@ unsafe extern "system" fn collect(window: HWND, windows: LPARAM) -> BOOL {
 /// Width and height of a window and of the screen where it is.
 pub fn size_on_screen(window: HWND) -> ((i32, i32), (i32, i32)) {
     let size = |rect: RECT| (rect.right - rect.left, rect.bottom - rect.top);
+    (size(rect_of(window)), size(screen_of(window)))
+}
+
+/// The screen where a window is.
+fn screen_of(window: HWND) -> RECT {
     let mut screen = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -230,7 +258,7 @@ pub fn size_on_screen(window: HWND) -> ((i32, i32), (i32, i32)) {
             &mut screen,
         );
     }
-    (size(rect_of(window)), size(screen.rcMonitor))
+    screen.rcMonitor
 }
 
 /// Where a window is, or where it goes back to if it is minimized. Empty if it closed meanwhile.

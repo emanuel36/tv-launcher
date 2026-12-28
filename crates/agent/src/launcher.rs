@@ -14,14 +14,18 @@ use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
 use tv_core::call::{Front, Reaction, react};
+use tv_core::displays::Mode;
 use tv_core::game::{Button, Card, FromUi, Game, Launch, Status, ToUi, from_line, to_line};
 use tv_core::gesture::Gesture;
+use tv_core::pad_input::Sample;
 use tv_core::pads::{Pads, SLOTS};
 use tv_core::session::{Cover, Session};
 use tv_core::steam;
+use tv_core::tv_session::Happened;
 use windows::Win32::Foundation::HWND;
 
 use self::game::{Current, Release, Splash};
+use self::tv::{Awake, Tv};
 use crate::art::{Library, Prepared};
 use crate::closing::Closing;
 use crate::folder_games;
@@ -34,9 +38,11 @@ use crate::processes::{may_be_inside, real_path};
 use crate::signals::{self, Signal};
 use crate::store::{Offline, Online, Store};
 use crate::system;
+use crate::tv::News;
 use crate::xinput::XInput;
 
 mod game;
+mod tv;
 
 const NO_WINDOW: u32 = 0x0800_0000;
 
@@ -69,6 +75,12 @@ pub struct Options {
     /// Reads the controller from this file, instead of the real ones.
     pub pad: Option<PathBuf>,
     pub log: PathBuf,
+    /// Starts without the interface, which opens on a chosen display or when called.
+    pub background: bool,
+    /// Hides every display while this file has a `0`.
+    pub display: Option<PathBuf>,
+    /// Used instead of the best mode of a chosen display.
+    pub mode: Option<Mode>,
 }
 
 /// Limits how often the interface is opened again after it closes by itself.
@@ -108,6 +120,8 @@ enum Event {
     Opened(String, Option<i32>),
     /// The program was started once more.
     Signal(Signal),
+    /// From the thread of the displays.
+    Tv(News),
 }
 
 /// The process of the interface.
@@ -131,7 +145,19 @@ pub fn run(options: Options) -> Outcome<()> {
     signals::listen(move |signal| {
         let _ = sender.send(Event::Signal(signal));
     })?;
-    let outcome = launcher.open_ui().and_then(|()| launcher.play());
+    let opened = match launcher.options.background {
+        true => {
+            launcher.has_exited = true;
+            Ok(())
+        }
+        false => {
+            launcher.follow_tv(Some(Happened::Called));
+            launcher.open_ui()
+        }
+    };
+    let outcome = opened.and_then(|()| launcher.play());
+    launcher.close_ui();
+    launcher.undo_tv();
     match &outcome {
         Ok(()) => launcher.log("exit"),
         Err(error) => launcher.log(format!("error: {error}")),
@@ -180,6 +206,8 @@ struct Launcher {
     pads: Pads,
     connected: [bool; SLOTS],
     next_search: Duration,
+    awake: Awake,
+    tv: Tv,
 }
 
 impl Launcher {
@@ -191,6 +219,7 @@ impl Launcher {
             Box::new(Online::default())
         };
         let library = |store| Library::new(options.data.clone(), options.steam.clone(), store);
+        let tv_sender = sender.clone();
         let art = prepare_art(library(store), sender.clone());
         let pad_source: Option<Box<dyn PadSource>> = match &options.pad {
             Some(file) => Some(Box::new(PadFile::new(file.clone()))),
@@ -229,6 +258,8 @@ impl Launcher {
             pads: Pads::default(),
             connected: [false; SLOTS],
             next_search: Duration::ZERO,
+            awake: Awake::default(),
+            tv: Tv::start(&options, tv_sender),
             options,
         })
     }
@@ -252,7 +283,7 @@ impl Launcher {
             } else {
                 let wait = if self.has_pad() {
                     READ_BEHIND
-                } else if self.tries > 0 || self.current.is_some() {
+                } else if self.tries > 0 || self.current.is_some() || self.tv.session.is_waiting() {
                     LOOK
                 } else {
                     FIND_PADS
@@ -283,6 +314,7 @@ impl Launcher {
                 self.splash.iter_mut().for_each(Splash::forget_gap);
             }
             self.was_in_front = in_front;
+            self.follow_tv(None);
             self.read_pads(in_front);
             self.give_front();
             self.update_cover();
@@ -327,11 +359,11 @@ impl Launcher {
                 FromUi::ForceClose => self.force_close(),
                 FromUi::Exit => {
                     self.log("the user closed the interface");
-                    self.has_exited = true;
-                    (self.ui, self.release, self.tries) = (None, None, 0);
-                    (self.is_watched, self.is_covering) = (false, false);
+                    self.close_ui();
+                    self.follow_tv(Some(Happened::Exit));
                 }
             },
+            Event::Tv(news) => self.hear_tv(news),
             Event::Signal(Signal::Open) => self.show(),
             Event::Signal(Signal::Quit) => {
                 self.save_open_game();
@@ -380,7 +412,12 @@ impl Launcher {
 
     fn open_ui(&mut self) -> Outcome<()> {
         let program = std::env::current_exe()?.with_file_name("tv-ui.exe");
-        let mut process = Command::new(program)
+        let mut command = Command::new(program);
+        if let Some(display) = self.tv.chosen() {
+            let (x, y) = display.position;
+            command.arg("--at").arg(format!("{x},{y}"));
+        }
+        let mut process = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -563,6 +600,10 @@ impl Launcher {
                 .flatten()
         });
         self.connected = samples.map(|sample| sample.is_some());
+        let in_use = samples.iter().flatten().any(Sample::in_use);
+        if self.awake.update(now, in_use) {
+            system::keep_awake();
+        }
         let news = self.pads.update(now, samples);
         if before != news.connected {
             self.send(&ToUi::Controller(news.connected));
@@ -608,6 +649,7 @@ impl Launcher {
     /// Brings the interface to the front, over whatever is there. Opens it if it is closed.
     fn show(&mut self) {
         self.has_exited = false;
+        self.follow_tv(Some(Happened::Called));
         self.splash.iter_mut().for_each(Splash::forget_gap);
         let status = self.session.status();
         let is_running = matches!(status, Status::Running(_));

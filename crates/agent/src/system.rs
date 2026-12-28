@@ -6,6 +6,9 @@ use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastErr
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
+use windows::Win32::System::Power::{
+    ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Shell::{
@@ -36,6 +39,12 @@ pub fn steam_folder() -> Option<PathBuf> {
     // Steam writes it with the slashes of other systems.
     let folder = PathBuf::from(text.trim_end_matches('\0').replace('/', r"\"));
     folder.is_dir().then_some(folder)
+}
+
+/// Tells Windows that someone is here, as it does not count the controller. The screen then stays on
+/// for as long as after a press of a key.
+pub fn keep_awake() {
+    unsafe { SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) };
 }
 
 /// Marks this as the only copy of the launcher until the program ends. Returns `None` if there is

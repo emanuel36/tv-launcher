@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tv_core::game::{Launch, Status, ToUi};
 use tv_core::session::{Change, GRACE, Play, Window};
+use tv_core::tv_session::Happened;
 use windows::Win32::Foundation::HWND;
 
 use super::{Event, Launcher, Outcome, READ};
@@ -343,6 +344,7 @@ impl Launcher {
         };
         (self.closing, self.release, self.splash) = (None, None, None);
         self.save_time(&game, self.now().saturating_sub(GRACE));
+        self.follow_tv(Some(Happened::GameEnded));
         let next = self.session.take_next();
         if self.has_exited {
             return Ok(());

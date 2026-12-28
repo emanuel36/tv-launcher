@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use slint::wgpu_30::WGPUConfiguration;
-use slint::{ComponentHandle, GraphicsAPI, RenderingState, Timer};
+use slint::{ComponentHandle, GraphicsAPI, PhysicalPosition, RenderingState, Timer};
 use tv_core::game::{Button, FromUi, ToUi, from_line, to_line};
 use tv_core::texts::Language;
 use tv_ui::images::{self, Opened};
@@ -27,6 +27,8 @@ struct Options {
     games: usize,
     /// Size of the drawing, when it is not that of the window.
     size: Option<(u32, u32)>,
+    /// Corner of the display to open on, or that of Windows if there is none.
+    at: Option<(i32, i32)>,
     bench: Option<Duration>,
     log: Option<PathBuf>,
 }
@@ -44,7 +46,12 @@ impl Options {
                 .ok_or("--size needs <width>x<height>")?;
             Ok::<_, Box<dyn Error>>((width.parse()?, height.parse()?))
         });
+        let at = value("--at").and_then(|at| {
+            let (x, y) = at.split_once(',')?;
+            Some((x.parse().ok()?, y.parse().ok()?))
+        });
         Ok(Self {
+            at,
             language: value("--language")
                 .map_or_else(system::language, |name| Language::from_locale(name)),
             games: value("--games").map_or(Ok(5), |games| games.parse())?,
@@ -147,6 +154,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             None
         }
     };
+    if let Some((x, y)) = options.at {
+        window.window().set_position(PhysicalPosition::new(x, y));
+    }
     window.window().set_fullscreen(true);
     window.run()?;
     drop(files);

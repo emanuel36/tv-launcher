@@ -1,0 +1,203 @@
+//! The TV session in the main loop: opens and closes the interface with it.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Sender, channel};
+use std::time::Duration;
+
+use tv_core::displays::Display;
+use tv_core::settings::Settings;
+use tv_core::tv_session::{Action, Happened, Input, TvSession};
+
+use super::{Event, Launcher, Options, SETTINGS};
+use crate::files;
+use crate::foreground::{Asked, corner_of, fill_screen, minimize};
+use crate::tv::{self, News, Order};
+
+/// How long to wait for everything to be undone before the program ends.
+const UNDO: Duration = Duration::from_secs(5);
+
+/// Decides when to tell Windows that someone is using the controller.
+#[derive(Debug, Default)]
+pub(super) struct Awake(Option<Duration>);
+
+impl Awake {
+    const EVERY: Duration = Duration::from_secs(30);
+
+    pub fn update(&mut self, now: Duration, in_use: bool) -> bool {
+        let is_recent = self
+            .0
+            .is_some_and(|last| now.saturating_sub(last) < Self::EVERY);
+        let tells = in_use && !is_recent;
+        if tells {
+            self.0 = Some(now);
+        }
+        tells
+    }
+}
+
+pub(super) struct Tv {
+    orders: Sender<Order>,
+    pub session: TvSession,
+    file: PathBuf,
+    settings: Settings,
+    active: Vec<Display>,
+}
+
+impl Tv {
+    pub fn start(options: &Options, sender: Sender<Event>) -> Self {
+        let file = options.data.join(SETTINGS);
+        let settings: Settings = files::load(&file);
+        // The thread tells of them later, and the interface may open before.
+        let active = tv::visible(options.display.as_ref()).unwrap_or_default();
+        let orders = tv::start(
+            tv::Options {
+                settings: file.clone(),
+                before: options.data.join("session.json"),
+                fake: options.display.clone(),
+                mode: options.mode,
+            },
+            move |news| {
+                let _ = sender.send(Event::Tv(news));
+            },
+        );
+        let mut tv = Self {
+            orders,
+            session: TvSession::new(Duration::ZERO),
+            file,
+            settings,
+            active: Vec::new(),
+        };
+        tv.meet(active.into_iter().map(|screen| screen.display).collect());
+        tv
+    }
+
+    /// Takes the displays that are in use, and remembers the new ones.
+    fn meet(&mut self, active: Vec<Display>) {
+        self.settings = files::load(&self.file);
+        let mut has_new = false;
+        for display in &active {
+            has_new |= self.settings.meet(display);
+        }
+        if has_new {
+            // Otherwise, they are new again the next time.
+            let _ = files::save(&self.file, &self.settings);
+        }
+        self.session.delay = Duration::from_secs(self.settings.delay_seconds.into());
+        self.active = active;
+    }
+
+    /// The first display where the launcher opens by itself.
+    pub fn chosen(&self) -> Option<&Display> {
+        let mut active = self.active.iter();
+        active.find(|display| self.settings.is_auto(&display.id))
+    }
+}
+
+impl Launcher {
+    pub(super) fn hear_tv(&mut self, news: News) {
+        match news {
+            News::Note(text) => self.log(format!("tv: {text}")),
+            News::Ready => {
+                self.follow_tv(Some(Happened::Ready));
+                self.fill_screen();
+            }
+            News::Displays(displays) => {
+                self.tv.meet(displays);
+                let has_chosen = self.tv.chosen().is_some();
+                let count = self.tv.active.len();
+                self.log(format!("{count} displays, with a chosen one: {has_chosen}"));
+                self.follow_tv(None);
+                self.fill_screen();
+            }
+        }
+    }
+
+    /// The interface does not always follow a change of size by itself.
+    fn fill_screen(&mut self) {
+        if let Some(window) = self.ui_window()
+            && fill_screen(window)
+        {
+            self.log("the interface has the size of the screen again");
+        }
+    }
+
+    /// Lets the session know what happened, or that time passed, and does what it decides.
+    pub(super) fn follow_tv(&mut self, event: Option<Happened>) {
+        let input = Input {
+            active: self.tv.chosen().map(|display| display.id.clone()),
+            is_game_open: self.current.is_some(),
+            event,
+        };
+        for action in self.tv.session.update(self.now(), input) {
+            self.log(format!("tv: {action:?}"));
+            match action {
+                Action::Apply { id, only_sound } => {
+                    let _ = self.tv.orders.send(Order::Apply { id, only_sound });
+                }
+                Action::Undo => {
+                    let _ = self.tv.orders.send(Order::Undo(channel().0));
+                }
+                Action::Open => self.open_on_tv(),
+                Action::ShowAgain => self.come(Asked::ByItself),
+                Action::Hide => {
+                    self.tries = 0;
+                    if let Some(window) = self.ui_window() {
+                        minimize(window);
+                    }
+                }
+                Action::Close => self.close_ui(),
+            }
+        }
+    }
+
+    fn open_on_tv(&mut self) {
+        let place = self.tv.chosen().map(|display| display.position);
+        let is_there = self
+            .ui_window()
+            .is_some_and(|window| Some(corner_of(window)) == place);
+        if self.ui.is_some() && !is_there {
+            self.close_ui();
+        }
+        self.has_exited = false;
+        if self.ui.is_some() {
+            self.come(Asked::ByItself);
+        } else {
+            self.asked = Asked::ByItself;
+            if let Err(error) = self.open_ui() {
+                self.log(format!("error: {error}"));
+            }
+        }
+    }
+
+    /// Closes the interface, which only opens again when called or with another session.
+    pub(super) fn close_ui(&mut self) {
+        self.has_exited = true;
+        (self.ui, self.release, self.tries) = (None, None, 0);
+        (self.is_watched, self.is_covering) = (false, false);
+    }
+
+    /// Leaves the displays and the sound as they were, before the program ends.
+    pub(super) fn undo_tv(&mut self) {
+        let (done, undone) = channel();
+        // Even without a session, as the end of the last one may still be going on.
+        if self.tv.orders.send(Order::Undo(done)).is_ok() {
+            let is_undone = undone.recv_timeout(UNDO).is_ok();
+            self.log(format!("tv: undone before leaving: {is_undone}"));
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_screen_on_every_30_seconds() {
+        let mut awake = Awake::default();
+        let mut at = |seconds, in_use| awake.update(Duration::from_secs(seconds), in_use);
+        assert!(!at(0, false));
+        assert!(at(1, true));
+        assert!(!at(30, true));
+        assert!(!at(31, false));
+        assert!(at(32, true));
+    }
+}

@@ -12,18 +12,16 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use tv_core::steam;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, LPARAM, WPARAM};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_RETURN,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    PostMessageW, SW_MINIMIZE, ShowWindowAsync, WM_CLOSE,
-};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
 use crate::folder_games;
-use crate::foreground::{foreground, main_window, process_of, size_on_screen};
+use crate::foreground::{foreground, main_window, minimize, process_of, size_on_screen};
 use crate::processes::{pids_in_folder, program_name, real_path};
 use crate::prove_return::FILE_NAME;
 use crate::system;
@@ -496,10 +494,6 @@ fn agent(root: &Path) -> Command {
     let mut command = Command::new(root.join("bin").join("tv-agent.exe"));
     command.arg("--data").arg(root.join("data"));
     command
-}
-
-pub(crate) fn minimize(window: HWND) {
-    let _ = unsafe { ShowWindowAsync(window, SW_MINIMIZE) };
 }
 
 /// Ends a process that a proof opened, as if it had crashed.

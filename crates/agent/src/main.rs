@@ -8,13 +8,13 @@ use tv_agent::store::Online;
 use tv_agent::{
     displays, files, folder_games, prove_during_game, prove_return, prove_round_trip, system,
 };
-use tv_core::displays::Display;
+use tv_core::displays::{Display, Mode};
 use tv_core::settings::Settings;
 use tv_core::steam;
 
 const USAGE: &str = "\
 tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--only <id>] [--offline] \
-[--log <file>] [--pad <file>]
+[--log <file>] [--pad <file>] [--background] [--display <file>] [--mode <width>x<height>@<hz>]
 tv-agent --quit
 tv-agent list [--art]
 tv-agent displays [--auto <number> <on|off>] [--data <folder>]
@@ -80,6 +80,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             games: folder("--games").map_or_else(folder_games::roots, |games| vec![games]),
             only: value("--only").map(str::to_owned),
             pad: folder("--pad"),
+            background: args.iter().any(|arg| arg == "--background"),
+            display: folder("--display"),
+            mode: value("--mode").map(mode).transpose()?,
             offline: args.iter().any(|arg| arg == "--offline"),
             log: folder("--log").unwrap_or_else(|| data.join("agent.log")),
             data,
@@ -123,6 +126,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("prove-round-trip", _, Some(case)) => prove_round_trip::run(case, runs, log),
         _ => Err(USAGE.into()),
     }
+}
+
+/// Reads a mode written as `1920x1080@60`.
+fn mode(text: &str) -> Result<Mode, Box<dyn Error>> {
+    let (size, hz) = text.split_once('@').ok_or(USAGE)?;
+    let (width, height) = size.split_once('x').ok_or(USAGE)?;
+    Ok(Mode {
+        width: width.parse()?,
+        height: height.parse()?,
+        hz: hz.parse()?,
+    })
 }
 
 /// Shows the displays that Windows knows, after turning the automatic start of one on or off.

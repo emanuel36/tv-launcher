@@ -61,7 +61,8 @@ struct Current {
 
 #[derive(Debug)]
 pub struct TvSession {
-    delay: Duration,
+    /// How long a display is there before the launcher opens on it.
+    pub delay: Duration,
     /// The display that may start a session, and since when it is there.
     waiting: Option<(String, Duration)>,
     /// The user closed the launcher, so it stays closed while the display is there.
@@ -82,6 +83,14 @@ impl TvSession {
     /// The id of the display of the session, if there is one.
     pub fn display(&self) -> Option<&str> {
         self.current.as_ref().map(|current| current.id.as_str())
+    }
+
+    /// Whether something will happen just because time passes.
+    pub fn is_waiting(&self) -> bool {
+        match &self.current {
+            Some(current) => current.opens.is_some() || current.gone.is_some(),
+            None => self.waiting.is_some() && !self.has_exited,
+        }
     }
 
     /// Takes what is happening now. `now` is any clock that only moves forward.

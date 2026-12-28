@@ -17,4 +17,5 @@ pub mod signals;
 pub mod sound;
 pub mod store;
 pub mod system;
+pub mod tv;
 pub mod xinput;

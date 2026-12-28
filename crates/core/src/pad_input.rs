@@ -39,6 +39,13 @@ pub struct Sample {
     pub y: i16,
 }
 
+impl Sample {
+    /// Whether someone is using the controller, and not just a stick that drifts.
+    pub fn in_use(&self) -> bool {
+        let is_pushed = |axis: i16| axis.unsigned_abs() >= STICK_PRESSED;
+        self.buttons != 0 || is_pushed(self.x) || is_pushed(self.y)
+    }
+}
 /// Follows one controller.
 #[derive(Debug, Default)]
 pub struct PadInput {
@@ -125,6 +132,14 @@ fn stick_direction(current: u16, sample: Sample) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stick_that_drifts_is_not_in_use() {
+        let sample = |buttons, x| Sample { buttons, x, y: 0 };
+        assert!(sample(0x0100, 0).in_use());
+        assert!(sample(0, i16::MIN).in_use());
+        assert!(!sample(0, 4000).in_use());
+    }
 
     fn sample(buttons: u16) -> Option<Sample> {
         Some(Sample {

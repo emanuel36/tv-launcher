@@ -14,7 +14,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 use crate::foreground::{
-    all_windows, foreground, is_full_screen, main_window, process_of, size_on_screen,
+    all_windows, foreground, is_full_screen, main_window, minimize, process_of, size_on_screen,
 };
 use crate::processes::{pids_in_folder, program_name};
 use crate::prove_round_trip::{self as trip, Stage};
@@ -466,7 +466,7 @@ impl Proof {
                 let told = |stage: &Stage| Ok(stage.agent_log().contains("did not close"));
                 steps.push(("the launcher says so", self.stage.wait_until(STUCK, told)?));
                 let ui = self.stage.ui()?.ok_or("the interface closed")?;
-                trip::minimize(main_window(&[ui]).ok_or("the interface has no window")?);
+                minimize(main_window(&[ui]).ok_or("the interface has no window")?);
                 let is_front = |stage: &Stage| stage.is_game_in_front();
                 let back = self.stage.wait_until(3 * SECOND, is_front)?;
                 steps.push(("the game is in front", back));
@@ -489,7 +489,7 @@ impl Proof {
                 steps.push(("the launcher is behind it", came));
                 sleep(HIDDEN);
                 let ui = self.stage.ui()?.ok_or("the interface closed")?;
-                trip::minimize(main_window(&[ui]).ok_or("the interface has no window")?);
+                minimize(main_window(&[ui]).ok_or("the interface has no window")?);
                 steps.push(("the game is back", self.is_game_back()?));
                 sleep(2 * SECOND);
                 steps.push(("the launcher comes", self.tap_for_ui()?));

@@ -91,6 +91,10 @@ impl CarouselRenderer {
     }
 
     /// Sets how the game with this index looks. Without a cover, it is a card of its color.
+    pub fn size(&self) -> (u32, u32) {
+        (self.size.width, self.size.height)
+    }
+
     pub fn set_cover(&mut self, game: usize, color: [u8; 3], cover: Option<&RgbaImage>) {
         let image = match cover {
             Some(cover) => self.upload(cover),
@@ -295,6 +299,11 @@ fn instance(
     ]
 }
 
+/// Whether the row has to be drawn at another size than the one of the renderer that there is.
+pub fn needs_renderer(current: Option<(u32, u32)>, wanted: (u32, u32)) -> bool {
+    wanted.0 > 0 && wanted.1 > 0 && current != Some(wanted)
+}
+
 fn create_target(device: &wgpu::Device, size: wgpu::Extent3d) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("carousel"),
@@ -396,4 +405,20 @@ fn create_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_size_needs_another_renderer() {
+        let (small, large) = ((1920, 1080), (3840, 2160));
+        assert!(needs_renderer(None, small));
+        assert!(!needs_renderer(Some(small), small));
+        assert!(needs_renderer(Some(small), large));
+        // Minimized, a window has no size.
+        assert!(!needs_renderer(Some(small), (0, 0)));
+        assert!(!needs_renderer(None, (0, 0)));
+    }
 }
