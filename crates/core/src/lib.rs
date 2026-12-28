@@ -5,4 +5,7 @@ pub mod frame_stats;
 pub mod game;
 pub mod game_watch;
 pub mod gesture;
+pub mod names;
 pub mod navigation;
+pub mod steam;
+pub mod vdf;
