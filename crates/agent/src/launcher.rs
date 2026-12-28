@@ -52,6 +52,9 @@ const LOOK: Duration = Duration::from_millis(250);
 /// Times that the interface tries to come to the front when it should be there.
 const TRIES: u32 = 5;
 
+/// The file with what the user chose, in the folder of the data.
+pub const SETTINGS: &str = "settings.json";
+
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
 /// Where things are. Only the proofs change them.

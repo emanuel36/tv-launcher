@@ -2,6 +2,8 @@
 
 pub mod art;
 pub mod closing;
+pub mod displays;
+pub mod files;
 pub mod folder_games;
 pub mod foreground;
 pub mod launcher;

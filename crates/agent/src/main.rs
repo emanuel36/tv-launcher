@@ -5,7 +5,11 @@ use tv_agent::art::Library;
 use tv_agent::launcher::{self, Options};
 use tv_agent::signals::{self, Signal};
 use tv_agent::store::Online;
-use tv_agent::{folder_games, prove_during_game, prove_return, prove_round_trip, system};
+use tv_agent::{
+    displays, files, folder_games, prove_during_game, prove_return, prove_round_trip, system,
+};
+use tv_core::displays::Display;
+use tv_core::settings::Settings;
 use tv_core::steam;
 
 const USAGE: &str = "\
@@ -13,6 +17,7 @@ tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--only <id>] [
 [--log <file>] [--pad <file>]
 tv-agent --quit
 tv-agent list [--art]
+tv-agent displays [--auto <number> <on|off>] [--data <folder>]
 tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>
 tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash|timeout|resume> --runs <n> --log <file>
 tv-agent prove-during-game --case <tap|other|full-screen|exit|close|asks|ignores|hangs|switch|\
@@ -46,6 +51,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         let at = args.iter().position(|arg| arg == name)?;
         args.get(at + 1).map(String::as_str)
     };
+    if args.first().is_some_and(|command| command == "displays") {
+        let data = value("--data").map(PathBuf::from);
+        let data = data.map_or_else(launcher::data_folder, Ok)?;
+        let change = match args.iter().position(|arg| arg == "--auto") {
+            Some(at) => match (args.get(at + 1).map(|it| it.parse()), args.get(at + 2)) {
+                (Some(Ok(number)), Some(on)) if on == "on" || on == "off" => {
+                    Some((number, on == "on"))
+                }
+                _ => return Err(USAGE.into()),
+            },
+            None => None,
+        };
+        return displays(&data, change);
+    }
     if args.iter().any(|arg| arg == "--quit") {
         return match signals::send(Signal::Quit) {
             true => Ok(()),
@@ -104,6 +123,43 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("prove-round-trip", _, Some(case)) => prove_round_trip::run(case, runs, log),
         _ => Err(USAGE.into()),
     }
+}
+
+/// Shows the displays that Windows knows, after turning the automatic start of one on or off.
+fn displays(data: &Path, change: Option<(usize, bool)>) -> Result<(), Box<dyn Error>> {
+    let file = data.join(launcher::SETTINGS);
+    let mut settings: Settings = files::load(&file);
+    let active: Vec<Display> = displays::active()?
+        .into_iter()
+        .map(|screen| screen.display)
+        .collect();
+    let others = displays::remembered()
+        .into_iter()
+        .map(|(id, name)| Display {
+            id,
+            name,
+            ..Display::default()
+        });
+    for display in active.iter().cloned().chain(others) {
+        settings.meet(&display);
+    }
+    if let Some((number, on)) = change {
+        let known = number.checked_sub(1);
+        let known = known.and_then(|index| settings.displays.get_mut(index));
+        known.ok_or("there is no display with this number")?.auto = on;
+        std::fs::create_dir_all(data)?;
+        files::save(&file, &settings)?;
+    }
+    for (index, known) in settings.displays.iter().enumerate() {
+        let is_active = active.iter().any(|display| display.id == known.id);
+        println!(
+            "{} | {} | connected: {is_active} | opens by itself: {}",
+            index + 1,
+            known.name,
+            known.auto
+        );
+    }
+    Ok(())
 }
 
 /// Shows the games found on this PC, and prepares their art in a temporary folder if asked to.
