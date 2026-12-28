@@ -7,7 +7,7 @@ use tv_agent::settings_file::SettingsFile;
 use tv_agent::signals::{self, Signal};
 use tv_agent::store::Online;
 use tv_agent::{
-    displays, folder_games, prove_during_game, prove_return, prove_round_trip, prove_tv,
+    displays, folder_games, programs, prove_during_game, prove_return, prove_round_trip, prove_tv,
     system,
 };
 use tv_core::displays::{Display, Mode};
@@ -18,7 +18,7 @@ const USAGE: &str = "\
 tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--only <id>] [--offline] \
 [--log <file>] [--pad <file>] [--background] [--display <file>] [--mode <width>x<height>@<hz>]
 tv-agent --quit
-tv-agent list [--art]
+tv-agent list [--art] [--all]
 tv-agent displays [--auto <number> <on|off>] [--data <folder>]
 tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>
 tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash|timeout|resume> --runs <n> --log <file>
@@ -48,6 +48,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     if args.first().is_some_and(|command| command == "list") {
+        if args.iter().any(|arg| arg == "--all") {
+            // Their names are nobody else's business, and this output may be shared.
+            println!("{} programs", programs::found().len());
+        }
         list(args.iter().any(|arg| arg == "--art"));
         return Ok(());
     }

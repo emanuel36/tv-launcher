@@ -11,7 +11,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::core::HSTRING;
 
 /// Folders at the top of a drive whose subfolders are games.
-const ROOTS: [&str; 3] = ["Games", "Jogos", "Juegos"];
+pub const ROOTS: [&str; 3] = ["Games", "Jogos", "Juegos"];
 /// Levels below the folder of the game where its program may be.
 const DEPTH: usize = 5;
 /// Parts of the names of programs that come with a game but are not the game.
@@ -121,17 +121,20 @@ fn largest_program(folder: &Path, deeper: usize) -> Option<(u64, PathBuf)> {
         .max()
 }
 
-fn is_game_program(path: &Path) -> bool {
-    let lower = |part: Option<&std::ffi::OsStr>| {
-        part.map(|part| part.to_string_lossy().to_lowercase())
-            .unwrap_or_default()
-    };
-    let name = lower(path.file_stem());
-    lower(path.extension()) == "exe" && !NOT_A_GAME.iter().any(|part| name.contains(part))
+/// Whether a program may be a game, by its name.
+pub(crate) fn is_game_program(path: &Path) -> bool {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let name = name.to_lowercase();
+    is_program(path) && !NOT_A_GAME.iter().any(|part| name.contains(part))
+}
+
+pub(crate) fn is_program(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|it| it.eq_ignore_ascii_case("exe"))
 }
 
 /// The name that the maker wrote in the program.
-fn product_name(program: &Path) -> Option<String> {
+pub(crate) fn product_name(program: &Path) -> Option<String> {
     let program = HSTRING::from(program);
     let size = unsafe { GetFileVersionInfoSizeW(&program, None) };
     if size == 0 {
