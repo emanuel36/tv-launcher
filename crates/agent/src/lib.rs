@@ -14,6 +14,7 @@ pub mod prove_during_game;
 pub mod prove_return;
 pub mod prove_round_trip;
 pub mod signals;
+pub mod sound;
 pub mod store;
 pub mod system;
 pub mod xinput;
