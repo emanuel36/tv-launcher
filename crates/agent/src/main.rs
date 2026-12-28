@@ -1,7 +1,9 @@
 use std::error::Error;
 use std::path::Path;
 
+use tv_agent::art::Library;
 use tv_agent::prove_return::{self, Case};
+use tv_agent::store::Online;
 use tv_agent::{folder_games, system};
 use tv_core::steam;
 
@@ -20,7 +22,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     if args.first().is_some_and(|command| command == "list") {
-        list();
+        list(args.iter().any(|arg| arg == "--art"));
         return Ok(());
     }
     let value = |name: &str| {
@@ -37,16 +39,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 }
 
-/// Shows the games found on this PC.
-fn list() {
-    let mut games = system::steam_folder().map_or(Vec::new(), |steam| steam::installed(&steam));
+/// Shows the games found on this PC, and prepares their art in a temporary folder if asked to.
+fn list(with_art: bool) {
+    let steam = system::steam_folder();
+    let mut games = steam.as_deref().map_or(Vec::new(), steam::installed);
     let others = folder_games::installed(&folder_games::roots());
-    games.extend(others.into_iter().map(|found| found.game));
+    games.extend(others.iter().map(|found| found.game.clone()));
     steam::sort(&mut games);
+    let data = std::env::temp_dir().join("tv-launcher-list");
+    let library = Library::new(data, steam, Box::new(Online::default()));
     for game in games {
         println!(
             "{} | {} | {:?} | {:?}",
             game.id, game.name, game.minutes, game.last_played
         );
+        if with_art {
+            let names = others.iter().find(|other| other.game.id == game.id);
+            let names = names.map_or(&[][..], |found| &found.names);
+            println!("{:#?}", library.prepare(&game, names));
+        }
     }
 }

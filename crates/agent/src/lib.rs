@@ -1,9 +1,11 @@
 //! Background process: watches games and the controller, and opens the interface.
 
+pub mod art;
 pub mod folder_games;
 pub mod foreground;
 pub mod played;
 pub mod processes;
 pub mod prove_return;
+pub mod store;
 pub mod system;
 pub mod xinput;
