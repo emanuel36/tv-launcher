@@ -1,8 +1,9 @@
 # TV Launcher: design
 
-**Status:** approved by the user on 2026-12-24, together with the prototype. Nothing has been tested
-on Windows. How it opens, the languages and some behaviors changed on 2026-12-25, and games without
-a store on 2026-12-26; the changes are listed in `docs/decisions.md`.
+**Status:** approved by the user on 2026-12-24, together with the prototype. How it opens, the
+languages and some behaviors changed on 2026-12-25, games without a store on 2026-12-26, and
+battery, art and search on 2026-12-28, after the first checks on the PC. The changes are listed in
+`docs/decisions.md` and the measurements in `docs/windows-checks.md`.
 
 Items marked **(proposal)** were decided by the author and approved along with the design. Those
 marked **(to confirm)** came later and the user has not confirmed them. The
@@ -35,7 +36,9 @@ running game, or leaves the user stuck outside the launcher after closing a game
 
 - **Games:** Steam and games without a store. No Epic, GOG, Xbox or emulators.
 - **Displays:** the monitor and the TV are never on together. The TV is not OLED.
-- **Controller:** model not given; the app must work with Xbox and PlayStation.
+- **Controller:** a GameSir pad that Windows sees as a wired Xbox 360 controller, very probably
+  through its 2.4 GHz adapter. It reports no battery. The app must work with Xbox and PlayStation.
+- **TV:** 4K at up to 60 Hz, with HDR, according to the data Windows keeps about it.
 
 ## Features of the first version
 
@@ -56,7 +59,8 @@ test page, vibration while navigating, screen saver, video on the selected game.
 
 **Known displays:** every display that is connected is added to a list in Settings, without asking
 anything. Each one has "Start automatically in full screen", off for new displays. With it on, the
-launcher opens by itself when that display connects.
+launcher opens by itself when that display connects. Virtual displays, such as those of streaming
+programs, are not listed.
 
 **First use:** the first time the launcher opens, it shows Choose games.
 
@@ -86,7 +90,8 @@ launcher opens by itself when that display connects.
   launcher and changes nothing in Windows. **(proposal)**
 - **Starts** when such a display becomes active, after the chosen delay, or when the launcher is
   opened on it. It opens on the last played game. The agent saves the current state, moves the sound
-  to the TV, picks the highest refresh rate at the native resolution and turns HDR on.
+  to the TV, picks the highest refresh rate at the native resolution and turns HDR on. On the
+  user's TV that is 4K at 60 Hz.
 - **Continues** during a game, while the launcher is minimized, and even if the interface closes to
   free memory. Nothing is undone in those cases.
 - **Ends** with Exit or when the TV is no longer active. The launcher closes; a running game is left
@@ -151,24 +156,27 @@ controller, to solve a sign-in, an update or a cloud conflict. **(proposal)**
 - **Search:** Y in Choose games looks in the Start menu, the installed programs and the game folders
   of each drive. B cancels. New finds come first, with a "New" tag and turned off. The same search
   runs by itself on the first use, where nothing gets the tag. **(to confirm)**
-- **Game folders:** folders such as `Games` or `Jogos` at the top of a drive. **(to confirm)**
+- **Game folders:** folders such as `Games` or `Jogos` at the top of a drive. **(to confirm)** They
+  come before the Start menu, as the user's games have no shortcut. In each game's folder, the
+  largest program is the game, ignoring installers, uninstallers and anti-cheat.
 - **Add game:** X in Choose games opens the drives, then folders, then the program. Uninstallers are
   labeled and cannot be added. The recognized cover and name show before adding, and the game starts
   on.
 
 **Name and images of games without a store**
-- Both are automatic; the user never types a name. The only online source is SteamGridDB, which
-  gives the name, cover, background and logo.
-- **Key:** each user creates a free one and it stays in the settings file on that PC. It is never in
-  the program or in this repository. How it is typed in is still to be designed.
+- Both are automatic; the user never types a name. The Steam store is searched first and needs no
+  key. SteamGridDB is optional and only used for games Steam does not have.
+- **Key:** only for SteamGridDB. Each user creates a free one and it stays in the settings file on
+  that PC. It is never in the program or in this repository. Without it, SteamGridDB is skipped.
 - **Finding the name:** try the shortcut's name, the program's product name, the folder and the
   file name. Clean each one (joined words, symbols, accents, Roman numerals) and accept only a
   result with exactly the same cleaned name, so a wrong game is not shown.
-- **No match, no key or no internet:** the name found on the PC, on a card with the icon.
+- **No match or no internet:** the name found on the PC, on a card with the icon.
 - An image in the `art` folder, named after the game id, replaces any cover, including Steam's.
 
-**Hours and last session:** read from Steam's local files for its games (confirm on the PC), and
-measured by the agent for the others.
+**Hours and last session:** for Steam games, the hours come from `localconfig.vdf` and the date from
+the newer of that file and the appmanifest, as the first can lag by days. For the others, the agent
+measures both.
 
 **Several controllers:** any of them navigates. The corner shows the battery of the last one used
 and the card lists all.
@@ -226,7 +234,7 @@ at once. The first value is the default unless noted.
 - **Controller**
   - Button icons: automatic, Xbox, PlayStation
   - Low battery warning: at 20%, at 10%, never. A controller that only reports a level warns at the
-    lowest one, unless set to never
+    lowest one, unless set to never. One that reports nothing never warns
 - **Appearance**
   - Language: same as Windows, English, Português, Español
   - Animations: full, reduced
@@ -239,7 +247,7 @@ at once. The first value is the default unless noted.
 
 ## Controller stats: Discreet
 
-- **Always visible:** only the icon and the battery, in the top right corner.
+- **Always visible:** only the icon and, when known, the battery, in the top right corner.
 - **Card:** the View button opens a card in the same corner, over the dimmed screen.
 - **Several controllers:** the card repeats the block for each one.
 - **Card content:** controller name, connection, battery bar and value, estimated time left, stick
@@ -259,8 +267,14 @@ What Windows lets the app read:
 - **Without a percentage:** if Windows only gives 4 levels, the corner shows four bars and the card
   shows the bars and a word: High, Medium, Low or Almost empty. No number is made up, and time left
   is hidden until it has been learned.
+- **Without battery information:** the corner shows only the icon. The card shows the name, stick
+  drift and session time, and hides battery, time left, connection and charging. XInput reports
+  such a controller as "wired, full", and that must be read as "unknown", never as 100%.
+- **Input:** read through XInput for Xbox controllers, since it works in the background.
+  Windows.Gaming.Input gave no fresh data without focus.
 - **Xbox button:** the tap is read through an undocumented call, and Windows also opens Game Bar
-  unless that is turned off. It cannot be the only way, hence Menu + View.
+  unless that is turned off. It cannot be the only way, hence Menu + View. The call answers on the
+  user's PC, but the button itself was not tested.
 
 ## Approaches for the interface
 
@@ -298,7 +312,8 @@ Two executables in the same workspace:
 
 **Games**
 - **Steam:** `libraryfolders.vdf` and `appmanifest_*.acf`; opens through `steam://rungameid/<id>`.
-  Art comes from `appcache/librarycache`, whose layout varies.
+  The local art is only 300x450 and 1920x620, so the 600x900 and 3840x1240 files are downloaded once
+  and cached. `appcache/librarycache`, whose layout varies, is used without internet.
 - **Without a store:** the agent starts the shortcut's target or the added program, in its own
   folder, and watches that folder.
 - **SteamGridDB:** API v2 with the user's key. Each game is asked for once and its images are kept
