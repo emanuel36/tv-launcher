@@ -178,10 +178,18 @@ pub enum ToUi {
     Paused,
 }
 
+/// What the user can do to the PC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Power {
+    Sleep,
+    ShutDown,
+}
+
 /// From the interface to the agent.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FromUi {
     Ready,
+    Power(Power),
     Play(String),
     BigPicture,
     /// Asks the running game to close.

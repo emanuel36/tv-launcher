@@ -144,6 +144,20 @@ impl Launcher {
                 self.follow_tv(Some(Happened::Ready));
                 self.fill_screen();
             }
+            News::Asked => {
+                self.log("Windows may end");
+                self.is_ending = true;
+            }
+            News::Kept => {
+                self.log("Windows goes on");
+                self.is_ending = false;
+                if self.ui.is_none() && !self.has_exited && self.current.is_none() {
+                    self.restart_ui();
+                }
+            }
+            News::Woke => self.wake_up(),
+            // The main loop takes it, as it ends the program.
+            News::Ending(_) => {}
             News::Displays(displays) => {
                 self.tv.meet(displays);
                 let has_chosen = self.tv.chosen().is_some();
@@ -153,6 +167,19 @@ impl Launcher {
                 self.follow_tv(None);
                 self.fill_screen();
             }
+        }
+    }
+
+    /// The PC slept. The display may have another mode, and the controllers are found again.
+    fn wake_up(&mut self) {
+        self.log("the PC woke up");
+        self.next_search = Duration::ZERO;
+        if let Some(id) = self.tv.session.display().map(str::to_owned) {
+            let only_sound = self.current.is_some();
+            let _ = self.tv.orders.send(Order::Apply { id, only_sound });
+        }
+        if self.was_in_front {
+            self.come(Asked::ByItself);
         }
     }
 

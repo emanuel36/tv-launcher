@@ -155,7 +155,9 @@ impl Proof {
                 }
                 self.press(&[B])?;
             }
-            let count = row.values().len();
+            // It is not in the file, and has a proof of its own.
+            let is_saved = row != Row::Startup;
+            let count = if is_saved { row.values().len() } else { 0 };
             // Until it is back to where it was.
             for _ in 0..count {
                 let next = (row.value(&self.settings.read()) + 1) % count;

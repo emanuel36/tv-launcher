@@ -42,6 +42,11 @@ impl Language {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Text {
     WhatToDo,
+    Sleep,
+    ShutDown,
+    SleepQuestion,
+    ShutDownQuestion,
+    OpenMayLoseProgress(String),
     ExitLauncher,
     Cancel,
     StillOpening(String),
@@ -90,6 +95,19 @@ pub fn text(language: Language, text: &Text) -> String {
             "What do you want to do?",
             "O que você quer fazer?",
             "¿Qué quieres hacer?",
+        ),
+        Text::Sleep => ("Put the PC to sleep", "Suspender o PC", "Suspender el PC"),
+        Text::ShutDown => ("Shut down the PC", "Desligar o PC", "Apagar el PC"),
+        Text::SleepQuestion => (
+            "Put the PC to sleep?",
+            "Suspender o PC?",
+            "¿Suspender el PC?",
+        ),
+        Text::ShutDownQuestion => ("Shut down the PC?", "Desligar o PC?", "¿Apagar el PC?"),
+        Text::OpenMayLoseProgress(_) => (
+            "{} is open. Unsaved progress may be lost.",
+            "{} está aberto. O progresso não salvo pode se perder.",
+            "{} está abierto. Se puede perder el progreso no guardado.",
         ),
         Text::ExitLauncher => (
             "Exit the launcher",
@@ -201,7 +219,8 @@ pub fn text(language: Language, text: &Text) -> String {
         | Text::IsOpen(name)
         | Text::CloseQuestion(name)
         | Text::NotResponding(name)
-        | Text::CannotClose(name) => written.replace("{}", name),
+        | Text::CannotClose(name)
+        | Text::OpenMayLoseProgress(name) => written.replace("{}", name),
         _ => written.to_owned(),
     }
 }
@@ -329,9 +348,14 @@ mod tests {
             Text::CloseQuestion(name()),
             Text::NotResponding(name()),
             Text::CannotClose(name()),
+            Text::OpenMayLoseProgress(name()),
         ];
         let others = [
             Text::WhatToDo,
+            Text::Sleep,
+            Text::ShutDown,
+            Text::SleepQuestion,
+            Text::ShutDownQuestion,
             Text::ExitLauncher,
             Text::Cancel,
             Text::WaitForIt,

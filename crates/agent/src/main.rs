@@ -2,22 +2,21 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use tv_agent::art::Library;
-use tv_agent::launcher::{self, Options};
+use tv_agent::launcher;
 use tv_agent::settings_file::SettingsFile;
-use tv_agent::signals::{self, Signal};
 use tv_agent::store::Online;
 use tv_agent::{
-    displays, folder_games, programs, prove_during_game, prove_return, prove_round_trip,
-    prove_screens, prove_tv, system,
+    displays, folder_games, programs, prove_during_game, prove_finish, prove_return,
+    prove_round_trip, prove_screens, prove_tv, start, system,
 };
-use tv_core::displays::{Display, Mode};
+use tv_core::displays::Display;
 use tv_core::settings::Settings;
 use tv_core::steam;
 
 const USAGE: &str = "\
-tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--programs <folder>] \
-[--only <id>] [--offline] [--log <file>] [--pad <file>] [--background] \
-[--display <file>] [--mode <width>x<height>@<hz>]
+tv-agent, with the options of the launcher
+tv-agent --install
+tv-agent --uninstall
 tv-agent --quit
 tv-agent list [--art] [--all]
 tv-agent displays [--auto <number> <on|off>] [--data <folder>]
@@ -29,8 +28,9 @@ tv-agent prove-during-game --case real --game <id> --log <file>
 tv-agent prove-during-game --case big-picture --log <file>
 tv-agent prove-round-trip --case real --game steam-<id> --log <file>
 tv-agent prove-tv --case <off|connect|exit|blink|behind|leave|game|game-mode|game-first|crash|\
-mouse|awake> --runs <n> --log <file>
-tv-agent prove-screens --case <settings|choose|search|add|first-use|hide> --runs <n> --log <file>";
+mouse|awake|end|kept|wake> --runs <n> --log <file>
+tv-agent prove-screens --case <settings|choose|search|add|first-use|hide> --runs <n> --log <file>
+tv-agent prove-finish --case <power|startup|install|saves> --runs <n> --log <file>";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -38,6 +38,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         && command == "bring-back"
     {
         return prove_return::bring_back(window.parse()?);
+    }
+    if let [command, file] = args.as_slice()
+        && command == "save-forever"
+    {
+        return prove_finish::save_forever(Path::new(file));
     }
     if let [command, key, pid] = args.as_slice()
         && command == "press-key"
@@ -75,31 +80,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         return displays(&data, change);
     }
-    if args.iter().any(|arg| arg == "--quit") {
-        return match signals::send(Signal::Quit) {
-            true => Ok(()),
-            false => Err("the launcher is not running".into()),
-        };
-    }
     // Without a command, this is the launcher itself.
     if args.first().is_none_or(|first| first.starts_with("--")) {
-        let folder = |name: &str| value(name).map(PathBuf::from);
-        let data = folder("--data").map_or_else(launcher::data_folder, Ok)?;
-        return launcher::run(Options {
-            steam: folder("--steam").or_else(system::steam_folder),
-            games: folder("--games").map_or_else(folder_games::roots, |games| vec![games]),
-            programs: folder("--programs"),
-            only: value("--only").map(str::to_owned),
-            pad: folder("--pad"),
-            background: args.iter().any(|arg| arg == "--background"),
-            display: folder("--display"),
-            mode: value("--mode")
-                .map(|it| Mode::parse(it).ok_or(USAGE))
-                .transpose()?,
-            offline: args.iter().any(|arg| arg == "--offline"),
-            log: folder("--log").unwrap_or_else(|| data.join("agent.log")),
-            data,
-        });
+        return start::run(&args);
     }
     if let (Some("prove-during-game"), Some(case), game, Some(log)) = (
         args.first().map(String::as_str),
@@ -125,7 +108,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (Some(command), Some(case), Some(runs), Some(log)) =
         (args.first(), value("--case"), runs, value("--log"))
     else {
-        return Err(USAGE.into());
+        return Err(format!("{USAGE}\nThe options are: {}", start::USAGE).into());
     };
     let log = Path::new(log);
     if command == "prove-during-game" {
@@ -135,6 +118,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     if command == "prove-screens" {
         let case = prove_screens::Case::parse(case).ok_or(USAGE)?;
         return prove_screens::run(case, runs, log);
+    }
+    if command == "prove-finish" {
+        let case = prove_finish::Case::parse(case).ok_or(USAGE)?;
+        return prove_finish::run(case, runs, log);
     }
     if command == "prove-tv" {
         let case = prove_tv::Case::parse(case).ok_or(USAGE)?;

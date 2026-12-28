@@ -263,7 +263,7 @@ fn links(folder: &Path, deeper: usize, files: &mut Vec<PathBuf>) {
 }
 
 /// The program and the arguments of a shortcut.
-fn target(file: &Path) -> Result<(PathBuf, String)> {
+pub(crate) fn target(file: &Path) -> Result<(PathBuf, String)> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.cast::<IPersistFile>()?

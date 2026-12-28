@@ -1,9 +1,10 @@
 //! Small questions to Windows.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HANDLE, POINT,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HANDLE, POINT,
 };
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
@@ -12,7 +13,8 @@ use windows::Win32::System::Power::{
     ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTimePrecise;
 use windows::Win32::UI::Shell::{
     SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
 };
@@ -56,12 +58,30 @@ pub fn keep_awake() {
     unsafe { SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) };
 }
 
+/// Time since Windows started, without what the PC slept.
+pub fn awake_time() -> Duration {
+    // In tenths of a microsecond.
+    Duration::from_nanos(unsafe { QueryUnbiasedInterruptTimePrecise() } * 100)
+}
+
 /// Marks this as the only copy of the launcher until the program ends. Returns `None` if there is
 /// another one.
 pub fn only_copy() -> Option<HANDLE> {
     let mutex = unsafe { CreateMutexW(None, false, w!(r"Local\TvLauncherAgent")) }.ok()?;
     // Windows gives the same mutex to both, and only this tells them apart.
     (unsafe { GetLastError() } != ERROR_ALREADY_EXISTS).then_some(mutex)
+}
+
+/// Whether there is a copy of the launcher.
+pub fn is_running() -> bool {
+    let name = w!(r"Local\TvLauncherAgent");
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, name) } {
+        Ok(mutex) => {
+            let _ = unsafe { CloseHandle(mutex) };
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 /// Opens a program in its own folder, as a double click does. Windows may ask for permission, and

@@ -16,8 +16,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DBT_DEVTYP_DEVICEINTERFACE, DEV_BROADCAST_DEVICEINTERFACE_W,
     DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DispatchMessageW, GetMessageW, MSG,
-    RegisterClassW, RegisterDeviceNotificationW, WINDOW_EX_STYLE, WM_DEVICECHANGE,
-    WM_DISPLAYCHANGE, WNDCLASSW, WS_POPUP,
+    PBT_APMRESUMEAUTOMATIC, RegisterClassW, RegisterDeviceNotificationW, WINDOW_EX_STYLE,
+    WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION,
+    WNDCLASSW, WS_POPUP,
 };
 use windows::core::{GUID, Result, w};
 
@@ -34,6 +35,8 @@ const LOOK_EARLY: Duration = Duration::from_secs(2);
 /// The sound of a display may be ready after its picture.
 const FIND_SOUND: Duration = Duration::from_secs(20);
 const TRY_SOUND: Duration = Duration::from_secs(1);
+/// Windows waits about 5 s for each program when it ends.
+const END: Duration = Duration::from_secs(4);
 /// How often to see which output has the sound.
 const LOOK_SOUND: Duration = Duration::from_secs(30);
 /// How often the thread wakes up while something is about to happen, and otherwise.
@@ -70,12 +73,23 @@ pub enum News {
     Ready,
     /// A line for the log.
     Note(String),
+    /// Windows wants to end, and may still not do it.
+    Asked,
+    /// It did not end.
+    Kept,
+    /// It ends now, and waits a few seconds for an answer.
+    Ending(Sender<()>),
+    /// The PC slept and woke up.
+    Woke,
 }
 
 enum Work {
     Order(Order),
     /// Windows says that something about the displays changed.
     Changed,
+    Woke,
+    /// Something that only matters to the main loop.
+    Pass(News),
 }
 
 /// The displays in use now, as the launcher should see them.
@@ -109,6 +123,20 @@ pub fn start(options: Options, tell: impl Fn(News) + Send + 'static) -> Sender<O
     orders
 }
 
+/// While displays may appear without notice: after signing in and after waking up.
+#[derive(Debug)]
+struct Early(Duration);
+
+impl Early {
+    fn from(now: Duration) -> Self {
+        Self(now + EARLY)
+    }
+
+    fn is_on(&self, now: Duration) -> bool {
+        now < self.0
+    }
+}
+
 /// Waits until a series of events ends.
 #[derive(Debug, Default)]
 struct Settle(Option<Duration>);
@@ -136,6 +164,7 @@ struct Worker<T> {
     sound: Option<Sound>,
     screens: Vec<Screen>,
     settle: Settle,
+    early: Early,
     /// What the fake file had.
     was_fake: Option<String>,
     next_look: Duration,
@@ -163,6 +192,7 @@ impl<T: Fn(News)> Worker<T> {
             sound: Sound::new().ok(),
             screens: Vec::new(),
             settle: Settle::default(),
+            early: Early::from(Duration::ZERO),
             was_fake: None,
             next_look: Duration::ZERO,
             next_sound: Duration::ZERO,
@@ -179,9 +209,11 @@ impl<T: Fn(News)> Worker<T> {
             let is_busy = is_finding
                 || self.settle.0.is_some()
                 || self.options.fake.is_some()
-                || self.now() < EARLY;
+                || self.early.is_on(self.now());
             match work.recv_timeout(if is_busy { BUSY } else { CALM }) {
                 Ok(Work::Changed) => self.settle.event(self.now()),
+                Ok(Work::Woke) => self.wake_up(),
+                Ok(Work::Pass(news)) => (self.tell)(news),
                 Ok(Work::Order(Order::Apply { id, only_sound })) => self.apply(id, only_sound),
                 Ok(Work::Order(Order::Undo(done))) => {
                     self.undo();
@@ -212,7 +244,7 @@ impl<T: Fn(News)> Worker<T> {
         let now = self.now();
         if self.settle.due(now) {
             self.look(true);
-        } else if now < EARLY && now >= self.next_look {
+        } else if self.early.is_on(now) && now >= self.next_look {
             self.next_look = now + LOOK_EARLY;
             self.look(false);
         }
@@ -225,6 +257,20 @@ impl<T: Fn(News)> Worker<T> {
             self.next_sound = now + LOOK_SOUND;
             self.look_at_sound();
         }
+    }
+
+    /// Looks for the displays again, and for the sound of the one of the session.
+    fn wake_up(&mut self) {
+        let now = self.now();
+        self.early = Early::from(now);
+        self.next_look = now;
+        self.settle.event(now);
+        let with_sound = self.session.as_mut().filter(|it| it.output.is_some());
+        if let Some(session) = with_sound {
+            session.output = None;
+            session.finding = Some((now + FIND_SOUND, now + TRY_SOUND));
+        }
+        (self.tell)(News::Woke);
     }
 
     /// Sees which displays there are. `is_change` tells of them even if they are the same, as
@@ -467,6 +513,15 @@ thread_local! {
     static CHANGES: RefCell<Option<Sender<Work>>> = const { RefCell::new(None) };
 }
 
+/// Tells the thread of the displays, if it is still there.
+fn pass(work: Work) {
+    CHANGES.with_borrow(|changes| {
+        if let Some(changes) = changes {
+            let _ = changes.send(work);
+        }
+    });
+}
+
 /// Opens a hidden window that hears about displays, and reads its messages until the program ends.
 fn listen(changes: Sender<Work>) -> Result<()> {
     CHANGES.set(Some(changes));
@@ -515,18 +570,35 @@ fn listen(changes: Sender<Work>) -> Result<()> {
 }
 
 extern "system" fn hear(window: HWND, message: u32, first: WPARAM, second: LPARAM) -> LRESULT {
-    if message == WM_DISPLAYCHANGE || message == WM_DEVICECHANGE {
-        CHANGES.with_borrow(|changes| {
-            if let Some(changes) = changes {
-                let _ = changes.send(Work::Changed);
-            }
-        });
+    match message {
+        WM_DISPLAYCHANGE | WM_DEVICECHANGE => pass(Work::Changed),
+        WM_POWERBROADCAST if first.0 as u32 == PBT_APMRESUMEAUTOMATIC => pass(Work::Woke),
+        WM_QUERYENDSESSION => pass(Work::Pass(News::Asked)),
+        WM_ENDSESSION if first.0 == 0 => pass(Work::Pass(News::Kept)),
+        WM_ENDSESSION => {
+            let (done, heard) = channel();
+            pass(Work::Pass(News::Ending(done)));
+            // Windows ends the program when this returns.
+            let _ = heard.recv_timeout(END);
+        }
+        _ => {}
     }
     unsafe { DefWindowProcW(window, message, first, second) }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn looks_often_after_waking_up() {
+        let seconds = Duration::from_secs;
+        let early = Early::from(Duration::ZERO);
+        assert!(early.is_on(seconds(59)));
+        assert!(!early.is_on(seconds(60)));
+        let early = Early::from(seconds(500));
+        assert!(early.is_on(seconds(559)));
+        assert!(!early.is_on(seconds(560)));
+    }
 
     #[test]
     fn asks_again_after_the_last_event() {

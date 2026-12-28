@@ -21,6 +21,13 @@ impl Launcher {
 
     pub(super) fn set(&mut self, row: Row, value: usize) {
         self.log(format!("{row:?} is {value}"));
+        if row == Row::Startup {
+            if let Err(error) = self.startup.set(value == 0) {
+                self.log(format!("it did not change: {:?}", error.raw_os_error()));
+                self.send_settings();
+            }
+            return;
+        }
         self.change(|settings| row.set(settings, value));
         match row {
             Row::Steam | Row::SortBy => {
@@ -71,8 +78,10 @@ impl Launcher {
     }
 
     pub(super) fn send_settings(&mut self) {
-        let settings = Box::new(self.tv.settings.clone());
-        self.send(&ToUi::Settings(settings));
+        let mut settings = self.tv.settings.clone();
+        // The user may have changed it in Windows.
+        settings.startup = self.startup.is_on();
+        self.send(&ToUi::Settings(Box::new(settings)));
         let ids = self.tv.connected();
         self.send(&ToUi::Connected(ids));
     }

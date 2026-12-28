@@ -1,5 +1,5 @@
 use tv_core::game::Button::{Down, L, R, Up, Y};
-use tv_core::game::{Art, Entry, Kind};
+use tv_core::game::{Art, Entry, Kind, Power};
 use tv_core::settings::Known;
 
 use super::*;
@@ -86,17 +86,63 @@ fn a_plays_and_b_goes_home() {
 fn b_on_the_main_screen_offers_to_exit() {
     let mut screens = with(&["a"]);
     press(&mut screens, &[B]);
-    assert_eq!(
-        menu(&screens),
-        (Text::WhatToDo, vec![Text::ExitLauncher, Text::Cancel], 0)
-    );
-    press(&mut screens, &[Up, Down, Down]);
-    assert_eq!(menu(&screens).2, 1);
-    assert_eq!(press(&mut screens, &[A]), None);
+    let options = vec![Text::Sleep, Text::ShutDown, Text::ExitLauncher];
+    assert_eq!(menu(&screens), (Text::WhatToDo, options, 0));
+    press(&mut screens, &[Up, Down, Down, Down]);
+    assert_eq!(menu(&screens).2, 2);
+    assert_eq!(press(&mut screens, &[B]), None);
     assert_eq!(screens.view(), View::Home);
-    assert_eq!(press(&mut screens, &[B, B]), None);
+    let exits = press(&mut screens, &[B, Down, Down, A]);
+    assert_eq!(exits, Some(FromUi::Exit));
+}
+
+#[test]
+fn sleep_acts_at_once_without_a_game() {
+    let mut screens = with(&["a"]);
+    let sleep = Some(FromUi::Power(Power::Sleep));
+    assert_eq!(press(&mut screens, &[B, A]), sleep);
     assert_eq!(screens.view(), View::Home);
-    assert_eq!(press(&mut screens, &[B, A]), Some(FromUi::Exit));
+    let shut_down = Some(FromUi::Power(Power::ShutDown));
+    assert_eq!(press(&mut screens, &[B, Down, A]), shut_down);
+}
+
+#[test]
+fn sleep_and_shut_down_ask_with_a_game() {
+    let asks = [
+        (&[B, A][..], Text::SleepQuestion, Text::Sleep, Power::Sleep),
+        (
+            &[B, Down, A],
+            Text::ShutDownQuestion,
+            Text::ShutDown,
+            Power::ShutDown,
+        ),
+    ];
+    for status in [opening("a"), running("a")] {
+        for (buttons, question, option, power) in asks.clone() {
+            let mut screens = with(&["a"]);
+            screens.receive(status.clone());
+            assert_eq!(press(&mut screens, buttons), None);
+            let options = vec![Text::Cancel, option];
+            assert_eq!(menu(&screens), (question, options, 0));
+            let answer = press(&mut screens, &[Down, A]);
+            assert_eq!(answer, Some(FromUi::Power(power)));
+        }
+    }
+}
+
+#[test]
+fn b_goes_back_to_the_power_menu() {
+    for leave in [A, B] {
+        let mut screens = with(&["a"]);
+        screens.receive(running("a"));
+        press(&mut screens, &[B, A]);
+        assert_eq!(press(&mut screens, &[leave]), None);
+        assert_eq!(menu(&screens).0, Text::WhatToDo);
+        // The question makes no sense once the game ended.
+        press(&mut screens, &[A]);
+        screens.receive(ToUi::Status(Status::Idle));
+        assert_eq!(screens.view(), View::Home);
+    }
 }
 
 #[test]
@@ -458,7 +504,8 @@ fn without_games_offers_to_choose() {
     press(&mut settings, &[A]);
     assert_eq!(rows(&settings).2, 0);
     // It can still be left, and it goes away with the first game.
-    assert_eq!(press(&mut screens.clone(), &[B, A]), Some(FromUi::Exit));
+    let exits = press(&mut screens.clone(), &[B, Down, Down, A]);
+    assert_eq!(exits, Some(FromUi::Exit));
     press(&mut screens, &[A]);
     assert_eq!(grid(&screens).1, 0);
     assert_eq!(press(&mut screens, &[A, Down, Right]), None);
@@ -478,7 +525,7 @@ fn settings_cross_the_categories() {
     assert_eq!((category, focused), (Label::Games, 0));
     assert_eq!(lines[1].value, Value::Opens(1));
     press(&mut screens, &[Down; 30]);
-    assert_eq!((rows(&screens).0, rows(&screens).2), (Label::System, 1));
+    assert_eq!((rows(&screens).0, rows(&screens).2), (Label::System, 2));
     for close in [B, Button::Menu] {
         let mut screens = screens.clone();
         press(&mut screens, &[close]);

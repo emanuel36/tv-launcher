@@ -41,6 +41,7 @@ labels! {
     TextSize: "Text size", "Tamanho do texto", "Tamaño del texto";
     Sounds: "Sounds", "Sons", "Sonidos";
     Audio: "Audio when opening", "Áudio ao abrir", "Audio al abrir";
+    Startup: "Start with Windows", "Iniciar com o Windows", "Iniciar con Windows";
     Mouse: "Minimize when the mouse moves", "Minimizar ao mexer o mouse",
         "Minimizar al mover el ratón";
 

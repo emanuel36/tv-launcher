@@ -44,6 +44,8 @@ pub struct Settings {
     pub hdr: bool,
     /// Moves the sound to the TV.
     pub sound: bool,
+    /// Starts with Windows. Only Windows keeps it, so the one in the file means nothing.
+    pub startup: bool,
     /// Minimizes the launcher when the mouse moves.
     pub mouse: bool,
     /// Shows the games of Steam.
@@ -83,6 +85,7 @@ impl Default for Settings {
             best_mode: true,
             hdr: true,
             sound: true,
+            startup: false,
             mouse: true,
             steam: true,
             sort: Sort::default(),
