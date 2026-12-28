@@ -60,7 +60,8 @@ test page, vibration while navigating, screen saver, video on the selected game.
 **Known displays:** every display that is connected is added to a list in Settings, without asking
 anything. Each one has "Start automatically in full screen", off for new displays. With it on, the
 launcher opens by itself when that display connects. Virtual displays, such as those of streaming
-programs, are not listed.
+programs, are listed too, but picture and sound are never changed on them, as the streaming program
+takes care of both.
 
 **First use:** the first time the launcher opens, it shows Choose games.
 
@@ -265,8 +266,8 @@ at once. The first value is the default unless noted.
 - **Always visible:** only the icon and, when known, the battery, in the top right corner.
 - **Card:** the View button opens a card in the same corner, over the dimmed screen.
 - **Several controllers:** the card repeats the block for each one.
-- **Card content:** controller name, connection, battery bar and value, estimated time left, stick
-  drift and session time.
+- **Card content:** controller name, connection, battery bar and level, stick drift and session
+  time. What is not known is left out. The time left is not shown, as Windows gives only four levels.
 
 What Windows lets the app read:
 
