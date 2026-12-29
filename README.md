@@ -65,7 +65,8 @@ It goes to `%LOCALAPPDATA%\Programs\TV Launcher`, gets a shortcut in the Start m
 Windows, which the settings can turn off. Doing it again updates it. To remove it, use `--uninstall`
 in place of `--install`; your settings stay in `%APPDATA%\tv-launcher`.
 
-In Steam, turn off "Guide button focuses Steam" so that the Xbox button opens the launcher.
+In Steam, under Settings, Controller, Show Advanced Settings, turn off "Guide button focuses Steam"
+so that the Xbox button opens the launcher.
 
 ## Try the prototype
 
