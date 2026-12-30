@@ -5,7 +5,7 @@ there, ready for the gamepad. It can also open by itself on the TV, and never do
 monitor unless you ask.
 
 > **Status:** the first version works, but was not tried on a real TV or with a real controller yet.
-> There is no download: build it yourself, as below. The images come from the prototype.
+> There is no download: build it yourself, as below. Most images come from the prototype.
 
 ![Main screen with the selected game in the center](docs/images/home.jpg)
 
@@ -30,7 +30,7 @@ monitor unless you ask.
 
 | Settings | Opening a game |
 |---|---|
-| ![Settings in two columns](docs/images/settings.jpg) | ![Game art filling the screen](docs/images/launching.jpg) |
+| ![Settings with their categories as tabs](docs/images/settings.jpg) | ![Game art filling the screen](docs/images/launching.jpg) |
 | Everything can be changed from the couch. | The art fills the screen until the game appears. |
 
 ![Menu shown when returning to the launcher with a game running](docs/images/paused.jpg)
