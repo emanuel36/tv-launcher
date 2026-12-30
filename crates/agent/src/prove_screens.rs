@@ -25,6 +25,8 @@ use crate::prove_during_game::hold;
 use crate::prove_return::FILE_NAME;
 use crate::prove_round_trip::{self as trip, Stage};
 use crate::settings_file::SettingsFile;
+use crate::startup;
+use crate::tray::{self, Choice};
 
 const DOWN: u16 = 0x0002;
 const RIGHT: u16 = 0x0008;
@@ -38,7 +40,11 @@ const PRESS: Duration = Duration::from_millis(80);
 /// Time for the agent to answer what a button asked, such as the content of a folder.
 const ANSWER: Duration = Duration::from_millis(400);
 const SAVED: Duration = Duration::from_secs(3);
+const CLOSES: Duration = Duration::from_secs(8);
 const GAME_OPENS: Duration = Duration::from_secs(10);
+
+/// In the registry, instead of the one of the installed launcher.
+const NAME: &str = "TV Launcher proof";
 
 const STEAM_ID: &str = "steam-10";
 
@@ -58,6 +64,8 @@ pub enum Case {
     FirstUse,
     /// Every game is hidden, and one comes back.
     Hide,
+    /// Each choice of the tray, with the messages that a click would send.
+    Tray,
 }
 
 impl Case {
@@ -69,6 +77,7 @@ impl Case {
             "add" => Self::Add,
             "first-use" => Self::FirstUse,
             "hide" => Self::Hide,
+            "tray" => Self::Tray,
             _ => return None,
         })
     }
@@ -109,7 +118,7 @@ impl Proof {
         let (root, [_, folder_game], mut command) = trip::fakes("--game --seconds 300")?;
         let pad = root.join("pad.txt");
         fs::write(&pad, "0000")?;
-        command.arg("--pad").arg(&pad);
+        command.arg("--pad").arg(&pad).args(["--name", NAME]);
         let file = root.join("data").join(SETTINGS);
         let settings = SettingsFile::new(file.clone());
         let folder_id = settings.read().chosen.into_keys().next();
@@ -139,6 +148,7 @@ impl Proof {
             Case::Add => self.add(),
             Case::FirstUse => self.first_use(),
             Case::Hide => self.hide(),
+            Case::Tray => self.use_tray(),
         }
     }
 
@@ -276,6 +286,60 @@ impl Proof {
         self.expect_shown(&folder, true)?;
         self.press(&[B, B, A])?;
         self.expect_game()
+    }
+
+    fn use_tray(&mut self) -> Outcome<()> {
+        let folder = self.folder_id.clone();
+        self.choose_in_tray(Choice::Settings)?;
+        let before = self.settings.read();
+        let delay = move |settings: &Settings| Row::Delay.value(settings);
+        self.press(&[DOWN, RIGHT])?;
+        self.expect("the settings opened", |it| delay(it) != delay(&before))?;
+        self.choose_in_tray(Choice::ChooseGames)?;
+        self.press(&[A])?;
+        self.expect_shown(&folder, false)?;
+        // After B, B and Down, Exit closes the interface.
+        self.press(&[A, B, B, B, DOWN, DOWN, A])?;
+        for choice in [Choice::ChooseGames, Choice::Open] {
+            if !self.stage.is_gone(CLOSES)? {
+                return Err("the interface did not close".into());
+            }
+            self.choose_in_tray(choice)?;
+            self.wait_for_ui()?;
+            if choice == Choice::ChooseGames {
+                self.press(&[A])?;
+                self.expect_shown(&folder, false)?;
+                self.press(&[A, B, B, B, DOWN, DOWN, A])?;
+            }
+        }
+        for is_on in [true, false] {
+            self.choose_in_tray(Choice::Startup)?;
+            let is_there = |_: &Stage| Ok(startup::read(NAME).is_some() == is_on);
+            if !self.stage.wait_until(SAVED, is_there)? {
+                return Err("the start with Windows did not change".into());
+            }
+            self.stage.log(&format!("starts with Windows: {is_on}"))?;
+        }
+        // Over the menu of a game.
+        self.press(&[A])?;
+        self.expect_game()?;
+        self.choose_in_tray(Choice::Settings)?;
+        self.wait_for_ui()?;
+        self.press(&[RB, DOWN, A, A])?;
+        self.expect_shown(&folder, false)?;
+        self.choose_in_tray(Choice::Quit)?;
+        if !self.stage.is_over(CLOSES)? || !self.stage.is_gone(CLOSES)? {
+            return Err("the launcher did not end".into());
+        }
+        self.stage.log("the launcher ended")
+    }
+
+    /// Sends what Windows sends when the user chooses this in the menu.
+    fn choose_in_tray(&mut self, choice: Choice) -> Outcome<()> {
+        self.stage.log(&format!("the tray: {choice:?}"))?;
+        tray::choose(choice)?;
+        sleep(ANSWER);
+        Ok(())
     }
 
     fn wait_for_ui(&mut self) -> Outcome<()> {

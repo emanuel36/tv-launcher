@@ -1,5 +1,5 @@
 use tv_core::game::Button::{Down, L, R, Up, Y};
-use tv_core::game::{Art, Entry, Kind, Power};
+use tv_core::game::{Art, Entry, Kind, Power, Section};
 use tv_core::settings::Known;
 
 use super::*;
@@ -953,4 +953,33 @@ fn tells_of_lost_settings_until_the_user_acts() {
     assert!(screens.lost_settings());
     press(&mut screens, &[A]);
     assert!(!screens.lost_settings());
+}
+
+#[test]
+fn a_section_opens_from_anywhere_but_a_game_that_closes() {
+    let mut screens = chosen(3);
+    for buttons in [&[][..], &[B], &[Button::Menu, R, A], &[ViewButton]] {
+        press(&mut screens, buttons);
+        screens.receive(ToUi::GoTo(Section::Settings));
+        assert_eq!((rows(&screens).0, rows(&screens).2), (Label::Display, 0));
+        screens.receive(ToUi::GoTo(Section::ChooseGames));
+        assert_eq!(grid(&screens).1, 3);
+        // B goes back through the settings, as from there.
+        press(&mut screens, &[B]);
+        assert_eq!(rows(&screens).0, Label::Games);
+        press(&mut screens, &[B]);
+        assert_eq!(screens.view(), View::Home);
+    }
+    screens.receive(running("0"));
+    screens.receive(ToUi::GoTo(Section::Settings));
+    assert_eq!(rows(&screens).0, Label::Display);
+    // These are about what is happening to the game, and must be answered first.
+    let closing = Status::Closing("0".into());
+    let stuck = Status::Stuck("0".into(), Stuck::Frozen);
+    for status in [closing, stuck] {
+        screens.receive(ToUi::Status(status));
+        let before = screens.view();
+        screens.receive(ToUi::GoTo(Section::Settings));
+        assert_eq!(screens.view(), before);
+    }
 }

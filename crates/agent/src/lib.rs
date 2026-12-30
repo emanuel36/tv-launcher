@@ -28,5 +28,6 @@ pub mod start;
 pub mod startup;
 pub mod store;
 pub mod system;
+pub mod tray;
 pub mod tv;
 pub mod xinput;

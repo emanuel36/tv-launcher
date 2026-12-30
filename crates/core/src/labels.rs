@@ -103,6 +103,7 @@ labels! {
     Game: "Game", "Jogo", "Juego";
     Uninstaller: "Uninstaller", "Desinstalador", "Desinstalador";
     Open: "Open", "Abrir", "Abrir";
+    Quit: "Quit", "Encerrar", "Cerrar";
     Add: "Add", "Adicionar", "Añadir";
     Back: "Back", "Voltar", "Volver";
     ImagesFound: "Name and images found", "Nome e imagens encontrados",

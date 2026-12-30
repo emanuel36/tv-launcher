@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use tv_core::battery::Pad;
 use tv_core::carousel::LOOP_FROM;
 use tv_core::game::Button::{self, A, B, Left, Right, View as ViewButton, X};
-use tv_core::game::{Card, Found, FromUi, Status, Stuck, ToUi};
+use tv_core::game::{Card, Found, FromUi, Section, Status, Stuck, ToUi};
 use tv_core::labels::Label;
 use tv_core::rows::Row;
 use tv_core::settings::Settings;
@@ -186,6 +186,10 @@ impl Screens {
                     self.open_menu(Menu::Paused);
                 }
             }
+            // The screens of a game that closes ask for an answer first.
+            ToUi::GoTo(_) if matches!(self.status, Status::Closing(_) | Status::Stuck(..)) => {}
+            ToUi::GoTo(Section::Settings) => self.open_settings(Row::ALL[0]),
+            ToUi::GoTo(Section::ChooseGames) => self.place = Place::Choose(Grid::default()),
             ToUi::Pads(pads) => self.pads = pads,
             ToUi::Settings(settings) => {
                 (self.settings, self.has_settings) = (*settings, true);

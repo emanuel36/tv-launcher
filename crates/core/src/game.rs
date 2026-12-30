@@ -178,6 +178,15 @@ pub enum ToUi {
     Call,
     /// The interface comes to the front over a running game, and shows its menu.
     Paused,
+    /// The user asked for this screen outside the interface.
+    GoTo(Section),
+}
+
+/// A screen that opens from outside the interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Section {
+    Settings,
+    ChooseGames,
 }
 
 /// What the user can do to the PC.
@@ -293,6 +302,7 @@ mod tests {
             ToUi::Ended(id.clone()),
             ToUi::Call,
             ToUi::Paused,
+            ToUi::GoTo(Section::ChooseGames),
             ToUi::Press(Button::Left),
             ToUi::Pads(vec![Pad::default()]),
             ToUi::Front(-5),
