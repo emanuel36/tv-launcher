@@ -187,7 +187,10 @@ impl Screens {
                 }
             }
             ToUi::GoTo(section) => return self.go_to(section),
-            ToUi::Pads(pads) => self.pads = pads,
+            ToUi::Pads(pads) => {
+                self.pads = pads;
+                self.leave_lost_row();
+            }
             ToUi::Settings(settings) => {
                 (self.settings, self.has_settings) = (*settings, true);
                 self.start_first_use();

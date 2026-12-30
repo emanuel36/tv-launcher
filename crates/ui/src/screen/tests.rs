@@ -1,3 +1,4 @@
+use tv_core::battery::Battery;
 use tv_core::game::Button::{Down, L, R, Up, Y};
 use tv_core::game::{Art, Entry, Kind, Power, Section};
 use tv_core::settings::Known;
@@ -1013,4 +1014,41 @@ fn a_section_opens_after_a_game_that_cannot_be_closed() {
     assert_eq!(screens.view(), View::Home);
     screens.receive(ToUi::GoTo(Section::Settings));
     assert_eq!(rows(&screens).0, Label::Display);
+}
+
+#[test]
+fn the_battery_warning_is_only_for_those_that_tell_their_battery() {
+    let pad = |battery| {
+        vec![Pad {
+            battery,
+            ..Pad::default()
+        }]
+    };
+    let labels = |screens: &Screens| {
+        let lines = rows(screens).1;
+        lines
+            .iter()
+            .filter_map(|line| line.label)
+            .collect::<Vec<_>>()
+    };
+    let both = [Label::ButtonIcons, Label::BatteryWarning];
+    let mut screens = chosen(1);
+    screens.receive(ToUi::Pads(pad(Battery::Unknown)));
+    press(&mut screens, &[Button::Menu, R, R]);
+    assert_eq!(labels(&screens), both[..1]);
+    // There is nothing below to go to.
+    press(&mut screens, &[Down]);
+    assert_eq!((rows(&screens).0, rows(&screens).2), (Label::Controller, 0));
+    screens.receive(ToUi::Pads(pad(Battery::Level(2))));
+    assert_eq!(labels(&screens), both);
+    press(&mut screens, &[Down]);
+    assert_eq!(rows(&screens).2, 1);
+    // It leaves with the controller, and A is then for the row that has the focus.
+    screens.receive(ToUi::Pads(Vec::new()));
+    assert_eq!(
+        (labels(&screens), rows(&screens).2),
+        (both[..1].to_vec(), 0)
+    );
+    let answer = press(&mut screens, &[A]);
+    assert_eq!(answer, Some(FromUi::Set(Row::ButtonIcons, 1)));
 }

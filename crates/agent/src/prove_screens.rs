@@ -16,20 +16,24 @@ use windows::Win32::Storage::FileSystem::{
     DDD_EXACT_MATCH_ON_REMOVE, DDD_REMOVE_DEFINITION, DEFINE_DOS_DEVICE_FLAGS, DefineDosDeviceW,
     GetLogicalDrives,
 };
+use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
 use windows::core::HSTRING;
 
 use crate::browse;
+use crate::foreground::{foreground, size_on_screen};
 use crate::launcher::SETTINGS;
 use crate::processes::{pids_in_folder, real_path};
-use crate::prove_during_game::hold;
+use crate::prove_during_game::{hold, is_ui_in_front};
 use crate::prove_return::FILE_NAME;
 use crate::prove_round_trip::{self as trip, Stage};
 use crate::settings_file::SettingsFile;
 use crate::startup;
+use crate::system;
 use crate::tray::{self, Choice};
 
 const DOWN: u16 = 0x0002;
 const RIGHT: u16 = 0x0008;
+const LB: u16 = 0x0100;
 const RB: u16 = 0x0200;
 const A: u16 = 0x1000;
 const B: u16 = 0x2000;
@@ -66,6 +70,8 @@ pub enum Case {
     Hide,
     /// Each choice of the tray, with the messages that a click would send.
     Tray,
+    /// The mouse takes the interface away, on a display that was not chosen.
+    Mouse,
 }
 
 impl Case {
@@ -78,6 +84,7 @@ impl Case {
             "first-use" => Self::FirstUse,
             "hide" => Self::Hide,
             "tray" => Self::Tray,
+            "mouse" => Self::Mouse,
             _ => return None,
         })
     }
@@ -149,6 +156,7 @@ impl Proof {
             Case::FirstUse => self.first_use(),
             Case::Hide => self.hide(),
             Case::Tray => self.use_tray(),
+            Case::Mouse => self.move_mouse(),
         }
     }
 
@@ -170,6 +178,10 @@ impl Proof {
                     })?;
                 }
                 self.press(&[B])?;
+            }
+            // The controller of the proof does not tell its battery, so this one is not there.
+            if row == Row::BatteryWarning {
+                continue;
             }
             // It is not in the file, and has a proof of its own.
             let is_saved = row != Row::Startup;
@@ -340,6 +352,39 @@ impl Proof {
         tray::choose(choice)?;
         sleep(ANSWER);
         Ok(())
+    }
+
+    fn move_mouse(&mut self) -> Outcome<()> {
+        let place = system::pointer().ok_or("there is no pointer")?;
+        let ((width, height), _) = size_on_screen(foreground());
+        let go = |x| unsafe { SetCursorPos(width / 2 + x, height / 2) };
+        go(0)?;
+        // It does not count right after the interface comes.
+        sleep(Duration::from_millis(2500));
+        go(10)?;
+        self.expect_front(true, "a bump does nothing")?;
+        // As Steam does with a stick.
+        fs::write(&self.pad, format!("{LB:04x}"))?;
+        sleep(PRESS);
+        go(210)?;
+        self.expect_front(true, "the controller does not count")?;
+        fs::write(&self.pad, "0000")?;
+        sleep(Duration::from_secs(1));
+        go(410)?;
+        self.expect_front(false, "the mouse minimizes it")?;
+        self.press(&[A])?;
+        self.expect_front(true, "a button brings it back")?;
+        unsafe { SetCursorPos(place.0, place.1)? };
+        Ok(())
+    }
+
+    /// Whether the interface is in front, once it had time to leave or to come.
+    fn expect_front(&mut self, is_there: bool, what: &str) -> Outcome<()> {
+        sleep(Duration::from_secs(1));
+        if is_ui_in_front(&self.stage)? != is_there {
+            return Err(format!("not so: {what}").into());
+        }
+        self.stage.log(what)
     }
 
     fn wait_for_ui(&mut self) -> Outcome<()> {

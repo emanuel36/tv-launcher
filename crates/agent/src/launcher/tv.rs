@@ -23,6 +23,8 @@ const SAVE_AGAIN: Duration = Duration::from_secs(10);
 
 /// How long the pointer does not count after the interface or the display changes.
 const POINTER: Duration = Duration::from_secs(2);
+/// The same after the controller is used, as Steam may move the pointer with its sticks.
+const HANDS: Duration = Duration::from_millis(500);
 
 /// Decides when to tell Windows that someone is using the controller.
 #[derive(Debug, Default)]
@@ -269,12 +271,14 @@ impl Launcher {
         self.tv.mouse.ignore_until(self.now() + POINTER);
     }
 
-    /// Takes the interface out of the way of whoever uses the mouse on the TV.
+    /// The controller is in use.
+    pub(super) fn ignore_mouse_for_hands(&mut self) {
+        self.tv.mouse.ignore_until(self.now() + HANDS);
+    }
+
+    /// Takes the interface out of the way of whoever uses the mouse.
     pub(super) fn follow_mouse(&mut self, in_front: bool) {
-        let is_wanted = in_front
-            && self.tv.settings.mouse
-            && self.tv.session.display().is_some()
-            && self.current.is_none();
+        let is_wanted = in_front && self.tv.settings.mouse && self.current.is_none();
         let Some(pointer) = system::pointer().filter(|_| is_wanted) else {
             return;
         };

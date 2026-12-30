@@ -27,6 +27,12 @@ impl Battery {
     pub fn is_low(self) -> bool {
         self == Self::Level(0)
     }
+
+    /// What to believe after `before`, the reading that came right before this one. A controller
+    /// that just connected may look almost empty for a moment.
+    pub fn after(self, before: Self) -> Self {
+        if self.is_low() { before } else { self }
+    }
 }
 
 /// A connected controller, as the interface shows it.
@@ -65,6 +71,16 @@ mod tests {
         assert_eq!(Battery::from_xinput(255, 0), Battery::Unknown);
         assert_eq!(Battery::from_xinput(2, 1), Battery::Level(1));
         assert!(!Battery::Unknown.is_low());
+    }
+
+    #[test]
+    fn almost_empty_counts_when_it_is_read_twice() {
+        use Battery::{Level, Unknown};
+        assert_eq!(Level(0).after(Unknown), Unknown);
+        assert_eq!(Level(0).after(Level(1)), Level(1));
+        assert_eq!(Level(0).after(Level(0)), Level(0));
+        assert_eq!(Level(2).after(Unknown), Level(2));
+        assert_eq!(Unknown.after(Level(0)), Unknown);
     }
 
     #[test]

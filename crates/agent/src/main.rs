@@ -30,7 +30,7 @@ tv-agent prove-during-game --case big-picture --log <file>
 tv-agent prove-round-trip --case real --game steam-<id> --log <file>
 tv-agent prove-tv --case <off|connect|exit|blink|behind|leave|game|game-mode|game-first|crash|\
 mouse|awake|end|kept|wake> --runs <n> --log <file>
-tv-agent prove-screens --case <settings|choose|search|add|first-use|hide|tray> \
+tv-agent prove-screens --case <settings|choose|search|add|first-use|hide|tray|mouse> \
 --runs <n> --log <file>
 tv-agent prove-finish --case <power|startup|install|saves> --runs <n> --log <file>";
 

@@ -116,8 +116,8 @@ takes care of both.
 
 **Mouse:** real movement, above a small threshold, minimizes the launcher; any controller button
 brings it back, except over another program in full screen, which may be using the controller. It
-only applies on displays that start automatically, and
-never during a game or while Big Picture is open.
+applies on every display, but never during a game, while Big Picture is open or while the
+controller is in use, as Steam may move the pointer with its sticks.
 
 **Windows sign-in:** the app only starts after sign-in. If Windows asks for a PIN at startup or
 after sleep, a keyboard is needed. That is solved in Windows, not in the app.
@@ -255,7 +255,8 @@ through the options; left and right change the value, saved at once. The first v
 - **Controller**
   - Button icons: automatic, Xbox, PlayStation
   - Low battery warning: at 20%, at 10%, never. A controller that only reports a level warns at the
-    lowest one, unless set to never. One that reports nothing never warns
+    lowest one, unless set to never. One that reports nothing never warns, and the row only shows
+    while a controller that reports its battery is connected
 - **Appearance**
   - Language: same as Windows, English, Português, Español
   - Animations: full, reduced

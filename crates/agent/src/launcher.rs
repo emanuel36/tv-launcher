@@ -229,6 +229,8 @@ struct Launcher {
     connected: [bool; SLOTS],
     next_search: Duration,
     batteries: [Battery; SLOTS],
+    /// The same as it was read, to believe it only the second time.
+    last_read: [Battery; SLOTS],
     next_batteries: Duration,
     /// What the interface knows of the controllers, and whether it shows all of it.
     told_pads: Vec<Pad>,
@@ -301,6 +303,7 @@ impl Launcher {
             connected: [false; SLOTS],
             next_search: Duration::ZERO,
             batteries: [Battery::Unknown; SLOTS],
+            last_read: [Battery::Unknown; SLOTS],
             next_batteries: Duration::ZERO,
             told_pads: Vec::new(),
             shows_pads: false,
@@ -715,12 +718,17 @@ impl Launcher {
         if has_changed || now >= self.next_batteries {
             self.next_batteries = now + READ_BATTERIES;
             // Only those that are there, as the others are slow.
-            self.batteries = std::array::from_fn(|slot| match connected[slot] {
+            let read = std::array::from_fn(|slot| match connected[slot] {
                 true => source.battery(slot as u32),
                 false => Battery::Unknown,
             });
+            self.batteries = std::array::from_fn(|slot| read[slot].after(self.last_read[slot]));
+            self.last_read = read;
         }
         let in_use = samples.iter().flatten().any(Sample::in_use);
+        if in_use {
+            self.ignore_mouse_for_hands();
+        }
         if self.awake.update(now, in_use) {
             system::keep_awake();
         }

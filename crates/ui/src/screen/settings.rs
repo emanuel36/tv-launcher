@@ -1,5 +1,6 @@
 //! The settings and the list of displays.
 
+use tv_core::battery::{Battery, Pad};
 use tv_core::game::Button::{self, A, B, Down, L, Left, Menu, R, Right, Up};
 use tv_core::game::FromUi;
 use tv_core::labels::Label;
@@ -26,6 +27,26 @@ pub enum Value {
 }
 
 impl Screens {
+    /// Whether a row has a use now. A warning needs a controller that tells its battery.
+    fn has_row(&self, row: Row) -> bool {
+        let is_known = |pad: &Pad| pad.battery != Battery::Unknown;
+        row != Row::BatteryWarning || self.pads.iter().any(is_known)
+    }
+
+    /// The controllers changed, and the row with the focus may have left with them.
+    pub(super) fn leave_lost_row(&mut self) {
+        if let Place::Settings { row, on_tabs } = self.place
+            && !self.has_row(Row::ALL[row])
+        {
+            let category = Row::ALL[row].category();
+            let first = Row::ALL.iter().position(|row| row.category() == category);
+            self.place = Place::Settings {
+                row: first.unwrap_or(0),
+                on_tabs,
+            };
+        }
+    }
+
     pub(super) fn open_settings(&mut self, row: Row) {
         let row = Row::ALL.iter().position(|it| *it == row).unwrap_or(0);
         self.place = Place::Settings {
@@ -72,7 +93,9 @@ impl Screens {
                 _ => self.place = Place::Settings { row, on_tabs: true },
             },
             Down => {
-                if let Some(next) = Row::ALL.get(row + 1).filter(is_of_it) {
+                if let Some(next) = Row::ALL.get(row + 1).filter(is_of_it)
+                    && self.has_row(*next)
+                {
                     self.open_settings(*next);
                 }
             }
@@ -96,7 +119,8 @@ impl Screens {
     pub(super) fn view_settings(&self, row: usize, on_tabs: bool) -> View {
         let category = Row::ALL[row].category();
         let rows = Row::ALL.iter().enumerate();
-        let rows: Vec<_> = rows.filter(|(_, it)| it.category() == category).collect();
+        let is_shown = |row: Row| row.category() == category && self.has_row(row);
+        let rows: Vec<_> = rows.filter(|(_, row)| is_shown(**row)).collect();
         let line = |row: Row| Line {
             name: String::new(),
             label: Some(row.label()),

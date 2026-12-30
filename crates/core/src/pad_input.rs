@@ -53,7 +53,8 @@ impl Sample {
     /// Whether someone is using the controller, and not just a stick that drifts.
     pub fn in_use(&self) -> bool {
         let is_pushed = |axis: i16| axis.unsigned_abs() >= STICK_PRESSED;
-        self.buttons != 0 || is_pushed(self.x) || is_pushed(self.y)
+        let axes = [self.x, self.y, self.right.0, self.right.1];
+        self.buttons != 0 || axes.into_iter().any(is_pushed)
     }
 }
 /// Follows one controller.
@@ -179,6 +180,14 @@ mod tests {
         assert!(sample(0x0100, 0).in_use());
         assert!(sample(0, i16::MIN).in_use());
         assert!(!sample(0, 4000).in_use());
+        let right = (0, i16::MAX);
+        assert!(
+            Sample {
+                right,
+                ..Sample::default()
+            }
+            .in_use()
+        );
     }
 
     fn sample(buttons: u16) -> Option<Sample> {
