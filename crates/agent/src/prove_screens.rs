@@ -145,7 +145,12 @@ impl Proof {
     fn change_settings(&mut self) -> Outcome<()> {
         let before = self.settings.read();
         self.press(&[MENU])?;
+        let mut category = Row::ALL[0].category();
         for row in Row::ALL {
+            if row.category() != category {
+                category = row.category();
+                self.press(&[RB])?;
+            }
             if row == Row::KnownDisplays {
                 self.press(&[A])?;
                 for is_on in [true, false] {
@@ -281,10 +286,8 @@ impl Proof {
     }
 
     fn open_choose(&mut self) -> Outcome<()> {
-        let place = Row::ALL.iter().position(|row| *row == Row::ChooseGames);
-        self.press(&[MENU])?;
-        self.press(&vec![DOWN; place.unwrap_or(0)])?;
-        self.press(&[A])
+        // Its category is the second one, and it is the second row there.
+        self.press(&[MENU, RB, DOWN, A])
     }
 
     fn press(&self, buttons: &[u16]) -> Outcome<()> {

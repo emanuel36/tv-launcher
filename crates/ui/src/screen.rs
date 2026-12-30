@@ -40,6 +40,8 @@ pub enum View {
     /// The settings, or the displays, which have a title.
     Settings {
         category: Label,
+        /// The focus is on the tabs, and not on a line.
+        on_tabs: bool,
         title: Option<Label>,
         lines: Vec<Line>,
         focused: usize,
@@ -79,6 +81,7 @@ enum Place {
     },
     Settings {
         row: usize,
+        on_tabs: bool,
     },
     Displays {
         focused: usize,
@@ -261,7 +264,8 @@ impl Screens {
                 }
                 return answer;
             }
-            Place::Settings { row } => return self.press_settings(row, button),
+            Place::Settings { row, on_tabs: true } => self.press_tabs(row, button),
+            Place::Settings { row, .. } => return self.press_settings(row, button),
             Place::Displays { focused } => return self.press_displays(focused, button),
             Place::Choose(grid) => return self.press_choose(grid, button),
             Place::Searching => {
@@ -286,7 +290,7 @@ impl Screens {
             Place::Opening => self.current().map_or(View::Home, View::Opening),
             Place::Closing => self.current().map_or(View::Home, View::Closing),
             Place::Menu { menu, focused } => self.view_menu(menu, focused),
-            Place::Settings { row } => self.view_settings(row),
+            Place::Settings { row, on_tabs } => self.view_settings(row, on_tabs),
             Place::Displays { focused } => self.view_displays(focused),
             Place::Choose(grid) => self.view_choose(grid),
             Place::Searching => View::Searching,

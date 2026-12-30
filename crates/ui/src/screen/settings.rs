@@ -1,6 +1,6 @@
 //! The settings and the list of displays.
 
-use tv_core::game::Button::{self, A, B, Down, Left, Menu, Right, Up};
+use tv_core::game::Button::{self, A, B, Down, L, Left, Menu, R, Right, Up};
 use tv_core::game::FromUi;
 use tv_core::labels::Label;
 use tv_core::rows::Row;
@@ -28,21 +28,53 @@ pub enum Value {
 impl Screens {
     pub(super) fn open_settings(&mut self, row: Row) {
         let row = Row::ALL.iter().position(|it| *it == row).unwrap_or(0);
-        self.place = Place::Settings { row };
+        self.place = Place::Settings {
+            row,
+            on_tabs: false,
+        };
+    }
+
+    /// Goes to the first row of the category before or after this one, or stays on the tabs.
+    fn change_tab(&mut self, category: Label, button: Button, on_tabs: bool) {
+        let tabs = Row::CATEGORIES;
+        let step = match button {
+            L | Left => tabs.len() - 1,
+            _ => 1,
+        };
+        let at = tabs.iter().position(|it| *it == category).unwrap_or(0);
+        let next = tabs[(at + step) % tabs.len()];
+        let row = Row::ALL.iter().position(|row| row.category() == next);
+        self.place = Place::Settings {
+            row: row.unwrap_or(0),
+            on_tabs,
+        };
+    }
+
+    /// `row` is the first of its category while the focus is on the tabs.
+    pub(super) fn press_tabs(&mut self, row: usize, button: Button) {
+        match button {
+            L | R | Left | Right => self.change_tab(Row::ALL[row].category(), button, true),
+            Down | A => self.open_settings(Row::ALL[row]),
+            B | Menu => self.place = Place::Home,
+            _ => {}
+        }
     }
 
     pub(super) fn press_settings(&mut self, row: usize, button: Button) -> Option<FromUi> {
         let current = Row::ALL[row];
         let count = current.values().len();
+        // Those of a category are together.
+        let is_of_it = |row: &&Row| row.category() == current.category();
         match button {
-            Up => {
-                self.place = Place::Settings {
-                    row: row.saturating_sub(1),
-                }
-            }
+            L | R => self.change_tab(current.category(), button, false),
+            Up => match row.checked_sub(1).map(|row| &Row::ALL[row]) {
+                Some(before) if is_of_it(&before) => self.open_settings(*before),
+                _ => self.place = Place::Settings { row, on_tabs: true },
+            },
             Down => {
-                let row = (row + 1).min(Row::ALL.len() - 1);
-                self.place = Place::Settings { row };
+                if let Some(next) = Row::ALL.get(row + 1).filter(is_of_it) {
+                    self.open_settings(*next);
+                }
             }
             B | Menu => self.place = Place::Home,
             Right | A if count == 0 => match current {
@@ -61,7 +93,7 @@ impl Screens {
         None
     }
 
-    pub(super) fn view_settings(&self, row: usize) -> View {
+    pub(super) fn view_settings(&self, row: usize, on_tabs: bool) -> View {
         let category = Row::ALL[row].category();
         let rows = Row::ALL.iter().enumerate();
         let rows: Vec<_> = rows.filter(|(_, it)| it.category() == category).collect();
@@ -77,6 +109,7 @@ impl Screens {
         };
         View::Settings {
             category,
+            on_tabs,
             title: None,
             lines: rows.iter().map(|(_, row)| line(**row)).collect(),
             focused: rows.iter().position(|(at, _)| *at == row).unwrap_or(0),
@@ -96,6 +129,7 @@ impl Screens {
                     focused: (focused + 1).min(last),
                 }
             }
+            L | R => self.change_tab(Label::Display, button, false),
             B => self.open_settings(Row::KnownDisplays),
             Menu => self.place = Place::Home,
             Left | Right | A => {
@@ -121,6 +155,7 @@ impl Screens {
         });
         View::Settings {
             category: Label::Display,
+            on_tabs: false,
             title: Some(Label::StartsByItself),
             lines: line.collect(),
             focused,

@@ -1,6 +1,6 @@
-// The settings and the list of displays: categories on the left, rows on the right.
+// The settings and the list of displays: categories at the top, rows under them.
 
-import { Look } from "keys.slint";
+import { Key, Look } from "keys.slint";
 
 export struct SettingLine {
     name: string,
@@ -78,9 +78,47 @@ component Row inherits Rectangle {
     }
 }
 
+component Tab inherits Rectangle {
+    in property <string> name;
+    in property <bool> selected;
+    // The focus is on the tabs.
+    in property <bool> focused;
+    in property <length> u;
+
+    property <length> size: 1.9 * Look.text * root.u;
+
+    width: label.preferred-width + 2.4 * root.u;
+    height: 1.4 * root.u + root.size * 1.2;
+    border-radius: self.height / 2;
+    background: !root.selected ? transparent : root.focused ? white : #ffffff26;
+
+    label := Text {
+        text: root.name;
+        color: !root.selected ? #ffffff80 : root.focused ? #0b0c0f : white;
+        font-size: root.size;
+        font-weight: 650;
+    }
+}
+
+// The button that changes to the tab on its side.
+component Side inherits VerticalLayout {
+    in property <string> key;
+    in property <length> u;
+
+    alignment: center;
+    padding-left: 1 * root.u;
+    padding-right: 1 * root.u;
+
+    Key {
+        name: root.key;
+        u: root.u * Look.text;
+    }
+}
+
 export component Settings inherits Rectangle {
     in property <[string]> categories;
     in property <int> category;
+    in property <bool> on-tabs;
     in property <string> title;
     in property <[SettingLine]> lines;
     in property <int> focused;
@@ -88,23 +126,39 @@ export component Settings inherits Rectangle {
 
     property <length> u: root.width / 100;
 
-    VerticalLayout {
-        x: 7 * root.u;
-        width: 26 * root.u;
+    HorizontalLayout {
+        y: 7 * root.u;
+        height: 5 * root.u;
         alignment: center;
-        spacing: 2 * root.u;
+        spacing: 0.6 * root.u;
 
-        for category[index] in root.categories: Text {
-            text: category;
-            color: index == root.category ? white : #ffffff66;
-            font-size: 2.4 * Look.text * root.u;
-            font-weight: 650;
+        Side {
+            key: "LB";
+            u: root.u;
+        }
+
+        for category[index] in root.categories: VerticalLayout {
+            alignment: center;
+
+            Tab {
+                name: category;
+                selected: index == root.category;
+                focused: root.on-tabs;
+                u: root.u;
+            }
+        }
+
+        Side {
+            key: "RB";
+            u: root.u;
         }
     }
 
     VerticalLayout {
-        x: 34 * root.u;
+        x: 20.5 * root.u;
+        y: 13 * root.u;
         width: 59 * root.u;
+        height: root.height - 15 * root.u;
         alignment: center;
         spacing: 0.4 * root.u;
 

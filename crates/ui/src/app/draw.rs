@@ -135,6 +135,7 @@ impl App {
             }
             View::Settings {
                 category,
+                on_tabs,
                 title,
                 lines,
                 focused,
@@ -154,7 +155,11 @@ impl App {
                 let first = self.scroll.follow(focused, lines.len(), fit);
                 let lines = lines.iter().skip(first).take(fit);
                 window.set_settings_lines(model(lines.map(|line| setting(line, &say))));
-                window.set_focused((focused - first) as i32);
+                window.set_on_tabs(on_tabs);
+                window.set_focused(match on_tabs {
+                    true => -1,
+                    false => (focused - first) as i32,
+                });
                 Screen::Settings
             }
             View::Choose {

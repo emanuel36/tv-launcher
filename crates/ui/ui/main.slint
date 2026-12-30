@@ -44,6 +44,7 @@ export component MainWindow inherits Window {
     in property <int> focused;
     in property <[string]> categories;
     in property <int> category;
+    in property <bool> on-tabs;
     in property <string> settings-title;
     in property <[SettingLine]> settings-lines;
     in property <string> settings-note;
@@ -120,6 +121,7 @@ export component MainWindow inherits Window {
     if root.screen == Screen.settings: Settings {
         categories: root.categories;
         category: root.category;
+        on-tabs: root.on-tabs;
         title: root.settings-title;
         lines: root.settings-lines;
         focused: root.focused;
