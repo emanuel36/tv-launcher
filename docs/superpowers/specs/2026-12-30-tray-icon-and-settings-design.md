@@ -19,13 +19,14 @@ What the user asked for after using the installed launcher, with the options the
 - **Tray:** a left click opens the launcher. A right click shows Open, Settings, Choose games, Start
   with Windows (with a check) and Quit, in the language of the launcher. Quit ends the agent, so the
   Xbox button does nothing until the launcher is opened again.
-- **Settings:** the categories are tabs at the top. LB and RB change them. Up from the first row goes
-  to the tabs, where left and right change them too, and down or A returns to the rows. Down stops
-  at the last row of the category.
+- **Settings:** the categories are tabs at the top. LB and RB change them. Up from the first row
+  goes to the tabs, where left and right change them too, and down or A returns to the rows. Down
+  stops at the last row of the category.
 - **Hints of the main screen:** always there. They are how the settings are found, so there is no
   button of a gear.
-- **Specs:** one line next to the clock of the main screen, such as `Ryzen 3 3300X · GTX 1660 SUPER ·
-  16 GB`. It is read once when the interface opens, and gives its place to a warning.
+- **Specs:** one line next to the clock of the main screen, such as
+  `Ryzen 3 3300X · GTX 1660 SUPER · 16 GB`. It is read once when the interface opens, and gives its
+  place to a warning.
 
 ## Not included
 

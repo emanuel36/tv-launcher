@@ -156,10 +156,11 @@ export component Settings inherits Rectangle {
 
     VerticalLayout {
         x: 20.5 * root.u;
-        y: 13 * root.u;
+        y: 15 * root.u;
         width: 59 * root.u;
-        height: root.height - 15 * root.u;
-        alignment: center;
+        height: root.height - 17 * root.u;
+        // So that the first row stays in its place when the category changes.
+        alignment: start;
         spacing: 0.4 * root.u;
 
         if root.title != "": VerticalLayout {

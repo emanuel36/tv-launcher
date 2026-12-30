@@ -218,11 +218,12 @@ without a restart. Game names are never translated.
 - **Background:** the selected game's art, blurred and darkened, changing smoothly. The cover's main
   color tints the background and the glow behind it. Bright art is darkened more, so white text
   stays readable. **(proposal)**
-- **Corners:** clock on the left and controller battery on the right.
+- **Corners:** clock on the left, with the specs of the PC next to it, and controller battery on the
+  right.
 - **Loop:** with 3 or more games the row wraps around, so the selected game always has neighbors on
   both sides. With 2, the other one sits beside it. **(proposal)**
-- **Button hints:** a discreet line at the bottom shows after a few idle seconds and hides on
-  navigation. It uses the icons of the controller in use. **(proposal)**
+- **Button hints:** a discreet line at the bottom, always there. It uses the icons of the controller
+  in use.
 
 Prototype measurements, in % of the screen width; `d` is the distance from the selected game:
 
@@ -236,11 +237,11 @@ Prototype measurements, in % of the screen width; `d` is the distance from the s
 Covers sit 3 above the vertical center, with 0.9 corners, a perspective distance of 95 and a 380 ms
 movement with the curve `cubic-bezier(0.32, 0.72, 0, 1)`.
 
-## Settings: Columns
+## Settings: Tabs
 
-Categories on the left and options on the right, over the blurred art. Up and down go through the
-options and move to the next category at the end of a list; left and right change the value, saved
-at once. The first value is the default unless noted.
+Categories as tabs at the top and options under them, over the blurred art. LB and RB change the
+category, and so do left and right on the tabs, which are above the first option. Up and down go
+through the options; left and right change the value, saved at once. The first value is the default unless noted.
 
 - **Display**
   - Known displays: a list with "Start automatically in full screen" for each one, off by default
