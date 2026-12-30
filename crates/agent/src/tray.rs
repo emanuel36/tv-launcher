@@ -142,13 +142,12 @@ fn run(look: Box<dyn Fn() -> Look>, tell: Box<dyn Fn(Choice)>, ready: &Sender<Re
         };
         let _ = INNER.with(|it| it.set(inner));
         let window = create_window();
-        if let Ok(window) = &window {
-            add(*window);
-        }
-        let is_open = window.is_ok();
-        let _ = ready.send(window.map(|window| window.0 as isize));
+        let _ = ready.send(window.clone().map(|window| window.0 as isize));
+        let Ok(window) = window else { return };
+        // The launcher does not wait for this, as the taskbar may take seconds to answer.
+        add(window);
         let mut message = MSG::default();
-        while is_open && GetMessageW(&mut message, None, 0, 0).0 > 0 {
+        while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             DispatchMessageW(&message);
         }
     }

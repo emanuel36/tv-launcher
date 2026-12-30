@@ -186,10 +186,7 @@ impl Screens {
                     self.open_menu(Menu::Paused);
                 }
             }
-            // The screens of a game that closes ask for an answer first.
-            ToUi::GoTo(_) if matches!(self.status, Status::Closing(_) | Status::Stuck(..)) => {}
-            ToUi::GoTo(Section::Settings) => self.open_settings(Row::ALL[0]),
-            ToUi::GoTo(Section::ChooseGames) => self.place = Place::Choose(Grid::default()),
+            ToUi::GoTo(section) => return self.go_to(section),
             ToUi::Pads(pads) => self.pads = pads,
             ToUi::Settings(settings) => {
                 (self.settings, self.has_settings) = (*settings, true);
@@ -217,6 +214,36 @@ impl Screens {
             ToUi::Press(_) | ToUi::Front(_) | ToUi::Call => {}
         }
         None
+    }
+
+    /// Opens a screen that the user asked for outside the interface.
+    fn go_to(&mut self, section: Section) -> Option<FromUi> {
+        // They are about a game that closes, and ask for an answer first.
+        let is_asking = matches!(
+            self.place,
+            Place::Closing
+                | Place::Menu {
+                    menu: Menu::NotClosed(_),
+                    ..
+                }
+        );
+        if is_asking {
+            return None;
+        }
+        let is_first = self.has_settings && !self.settings.is_set_up;
+        match section {
+            Section::Settings => {
+                // Whoever goes there knows the way to the grid.
+                let answer = is_first.then(|| self.finish_first_use()).flatten();
+                self.open_settings(Row::ALL[0]);
+                answer
+            }
+            Section::ChooseGames => {
+                self.from_first = is_first;
+                self.show_grid(None);
+                None
+            }
+        }
     }
 
     /// The Xbox button, or Menu and View, with the launcher in front.

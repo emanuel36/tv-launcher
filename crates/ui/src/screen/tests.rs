@@ -983,3 +983,34 @@ fn a_section_opens_from_anywhere_but_a_game_that_closes() {
         assert_eq!(screens.view(), before);
     }
 }
+
+#[test]
+fn a_section_answers_the_first_use() {
+    let mut screens = with(&["0"]);
+    screens.receive(ToUi::Settings(Box::default()));
+    screens.receive(ToUi::Found(vec![found("0", true), found("1", false)]));
+    assert_eq!(grid(&screens).1, 2);
+    let mut other = screens.clone();
+    // Done there is the end of the first use, as if it had opened by itself.
+    assert_eq!(screens.receive(ToUi::GoTo(Section::ChooseGames)), None);
+    assert_eq!(press(&mut screens, &[B]), Some(FromUi::SetUp));
+    assert_eq!(screens.view(), View::Home);
+    // Whoever goes to the settings knows the way, so it does not come later over another screen.
+    let answer = other.receive(ToUi::GoTo(Section::Settings));
+    assert_eq!(answer, Some(FromUi::SetUp));
+    assert_eq!(rows(&other).0, Label::Display);
+    press(&mut other, &[B]);
+    other.receive(ToUi::Found(vec![found("0", true)]));
+    assert_eq!(other.view(), View::Home);
+}
+
+#[test]
+fn a_section_opens_after_a_game_that_cannot_be_closed() {
+    let mut screens = chosen(1);
+    screens.receive(running("0"));
+    screens.receive(ToUi::Status(Status::Stuck("0".into(), Stuck::Denied)));
+    press(&mut screens, &[B]);
+    assert_eq!(screens.view(), View::Home);
+    screens.receive(ToUi::GoTo(Section::Settings));
+    assert_eq!(rows(&screens).0, Label::Display);
+}

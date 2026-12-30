@@ -25,9 +25,10 @@ const THUMB: f32 = 0.112 * 1.07;
 const PICTURE: f32 = 0.25;
 /// Size of the text when it is large.
 const LARGE: f32 = 1.14;
-/// How many lines fit in the lists that may be longer than the screen, with normal and large text.
+/// How many lines fit in the lists that may be longer than the screen. Of files, with normal and
+/// with large text.
 const FILES: [usize; 2] = [8, 7];
-const DISPLAYS: [usize; 2] = [6, 5];
+const DISPLAYS: usize = 5;
 
 type Say<'a> = &'a dyn Fn(Label) -> SharedString;
 
@@ -151,9 +152,8 @@ impl App {
                     (None, Label::System) => "Made with Slint".into(),
                     _ => SharedString::default(),
                 });
-                let fit = DISPLAYS[is_large];
-                let first = self.scroll.follow(focused, lines.len(), fit);
-                let lines = lines.iter().skip(first).take(fit);
+                let first = self.scroll.follow(focused, lines.len(), DISPLAYS);
+                let lines = lines.iter().skip(first).take(DISPLAYS);
                 window.set_settings_lines(model(lines.map(|line| setting(line, &say))));
                 window.set_on_tabs(on_tabs);
                 window.set_focused(match on_tabs {

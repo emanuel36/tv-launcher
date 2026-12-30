@@ -128,6 +128,8 @@ struct Ui {
     number: u32,
     process: Child,
     input: ChildStdin,
+    /// It has asked for what to show.
+    is_ready: bool,
 }
 
 /// Runs the launcher until it gets the signal to quit. If it is already running, shows that one.
@@ -398,6 +400,7 @@ impl Launcher {
             Event::Ui(number, message) if Some(number) == current => match message {
                 FromUi::Ready => {
                     self.log("ready");
+                    self.ui.iter_mut().for_each(|ui| ui.is_ready = true);
                     self.come_soon(self.asked);
                     self.send_settings();
                     self.shows_pads = false;
@@ -559,6 +562,7 @@ impl Launcher {
             number,
             process,
             input,
+            is_ready: false,
         });
         self.is_covering = false;
         self.log("interface opened");
@@ -789,10 +793,13 @@ impl Launcher {
         if is_running || matches!(status, Status::Stuck(..)) {
             self.session.forget_next();
         }
-        if self.ui.is_none() {
+        // Until it is ready, it hears of what the user wants with everything else.
+        if !self.ui.as_ref().is_some_and(|ui| ui.is_ready) {
             self.asked = Asked::ByUser;
             self.pauses = is_running;
-            if let Err(error) = self.open_ui() {
+            if self.ui.is_none()
+                && let Err(error) = self.open_ui()
+            {
                 self.log(format!("error: {error}"));
             }
             return;

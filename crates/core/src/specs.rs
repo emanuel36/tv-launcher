@@ -15,12 +15,13 @@ pub fn line(processor_name: &str, graphics_name: &str, memory_gb: u64) -> String
 fn processor(name: &str) -> String {
     let name = without_marks(name);
     // What comes after these is the speed, or the graphics that it has inside.
-    let is_end = |word: &&str| !["CPU", "@", "w/", "with"].contains(word);
-    let words = name.split_whitespace().take_while(is_end);
+    let is_name = |word: &&str| !["@", "w/", "with"].contains(word);
+    let words = name.split_whitespace().take_while(is_name);
     let is_said = |word: &&str| {
         let is_generation = *word == "Gen" || word.ends_with("th") || word.ends_with("rd");
-        let is_cores = word.to_lowercase().ends_with("-core");
-        !is_generation && !is_cores && !["AMD", "Intel", "Processor"].contains(word)
+        let word = word.to_lowercase();
+        let is_cores = word.ends_with("-core") || word.ends_with("-cores");
+        !is_generation && !is_cores && !["amd", "intel", "cpu", "processor"].contains(&&*word)
     };
     words.filter(is_said).collect::<Vec<_>>().join(" ")
 }
@@ -35,7 +36,9 @@ fn graphics(name: &str) -> String {
 }
 
 fn without_marks(name: &str) -> String {
-    name.replace("(R)", "").replace("(TM)", "")
+    ["(R)", "(r)", "(TM)", "(tm)"]
+        .iter()
+        .fold(name.to_owned(), |name, mark| name.replace(mark, ""))
 }
 
 #[cfg(test)]
@@ -62,6 +65,16 @@ mod tests {
             ("Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz", "Core i7-9700K"),
             ("12th Gen Intel(R) Core(TM) i5-12400F", "Core i5-12400F"),
             ("Intel(R) Core(TM) Ultra 7 265K", "Core Ultra 7 265K"),
+            (
+                "Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz",
+                "Xeon E5-2680 v4",
+            ),
+            ("Intel(R) Core(TM) i7 CPU 920 @ 2.67GHz", "Core i7 920"),
+            ("AMD FX(tm)-8350 Eight-Core Processor", "FX-8350"),
+            (
+                "AMD Ryzen Threadripper PRO 3955WX 16-Cores",
+                "Ryzen Threadripper PRO 3955WX",
+            ),
             ("Something Else 9", "Something Else 9"),
         ];
         for (name, expected) in short {
