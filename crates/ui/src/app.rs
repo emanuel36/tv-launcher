@@ -22,7 +22,7 @@ use crate::{MainWindow, Screen};
 
 mod draw;
 
-/// Time without a press before the hints show.
+/// Time without a press before the warning about the battery leaves.
 const REST: Duration = Duration::from_secs(3);
 
 /// The values that change smoothly, besides the row of covers.
@@ -209,7 +209,7 @@ impl App {
                 self.picture = None;
             }
             ToUi::Ended(_) => self.wait_for_rest(),
-            // The first games: whoever just arrived needs the hints the most.
+            // The first games: whoever just arrived has not seen the warning yet.
             ToUi::Games(_) if !self.resting && !self.rest.running() => self.wait_for_rest(),
             _ => {}
         }
@@ -380,7 +380,7 @@ impl App {
     fn wait_for_rest(&mut self) {
         self.resting = false;
         let window = self.window.clone();
-        // The hints would be frames during the part of the measurement without movement.
+        // It would be a frame during the part of the measurement without movement.
         if self.bench.is_none() {
             self.rest.start(TimerMode::SingleShot, REST, move || {
                 if let Some(window) = window.upgrade() {
@@ -390,7 +390,7 @@ impl App {
         }
     }
 
-    /// No button was pressed for a while, so the hints can show.
+    /// No button was pressed for a while, so the user had time to read the warning.
     pub fn take_rest(&mut self) {
         self.resting = true;
         self.show();
@@ -462,7 +462,7 @@ impl App {
         let screen = self.draw(&window);
         let now = self.start.elapsed();
         let game = self.screens.games().get(self.screens.selected());
-        let hints = screen == Screen::Home && self.resting && game.is_some();
+        let hints = screen == Screen::Home && game.is_some();
         let on = |is_on: bool| f32::from(u8::from(is_on));
         let shows_games = matches!(screen, Screen::Home | Screen::Opening | Screen::Pads);
         self.motion.home.go(now, on(shows_games));
