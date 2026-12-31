@@ -4,8 +4,9 @@ A fullscreen game launcher for Windows, made for the couch. Tap the Xbox button 
 there, ready for the gamepad. It can also open by itself on the TV, and never does so on your desk
 monitor unless you ask.
 
-> **Status:** the first version works, but was not tried on a real TV or with a real controller yet.
-> There is no download: build it yourself, as below. Most images come from the prototype.
+> **Status:** the first version works and is in use on a PC with a real controller. Opening by
+> itself on a TV and PlayStation controllers are only tested in simulation so far. There is no
+> download: build it yourself, as below. Most images come from the prototype.
 
 ![Main screen with the selected game in the center](docs/images/home.jpg)
 
@@ -14,9 +15,15 @@ monitor unless you ask.
 - **Opens with the Xbox button.** You choose the displays where it also starts by itself.
 - **Puts one game in the center.** The others stay visible around it, whether you have two or forty.
 - **Finds games outside Steam too,** with their name and art filled in from the Steam store.
-- **Works entirely with a gamepad** that works as an Xbox controller.
+- **Works entirely with a gamepad:** Xbox controllers and those that work as one, DualShock 4 and
+  DualSense.
+- **Works with streaming:** the display of a streaming program can also open the launcher. Its
+  picture and sound are left to that program.
 - **Stays in the tray,** with a menu to open it, go to the settings or end it.
-- **Shows controller stats:** battery, connection and stick drift.
+- **Makes way for the mouse:** moving it minimizes the launcher, and any button brings it back.
+- **Shows controller stats:** stick drift, time in use and, when the controller tells it,
+  battery.
+- **Shows the specs of the PC:** processor, graphics card and memory, on the main screen.
 - **Gets the TV ready:** sound output, best refresh rate and HDR, then puts everything back.
   Resolution, refresh rate and HDR can also be chosen for each display.
 - **Comes back when you stop playing,** on the same game.
@@ -48,8 +55,11 @@ Go back to the launcher in the middle of a game to resume it, close it or see th
 | X | Hide the game |
 | Menu | Settings, where LB and RB change the category |
 | View | Controller details |
-| Xbox | Open the launcher, or go back to it during a game |
+| Xbox or PS | Open the launcher, or go back to it during a game |
 | Menu + View for 1 second | The same, when the Xbox button is taken |
+
+On a PlayStation controller, A, B, X and Y are cross, circle, square and triangle, Menu is Options
+and View is Share or Create.
 
 ## Build and install
 
@@ -70,6 +80,9 @@ the clock: drag it out to keep it in sight. Doing it again updates it. To remove
 
 In Steam, under Settings, Controller, Show Advanced Settings, turn off "Guide button focuses Steam"
 so that the Xbox button opens the launcher.
+
+To open the launcher by itself on a TV, connect it once, and then turn on "Open by itself on this
+display" in the settings, under Display. The same goes for the display of a streaming program.
 
 ## Try the prototype
 
