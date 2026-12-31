@@ -10,8 +10,6 @@ use crate::texts::Language;
 pub enum Row {
     KnownDisplays,
     Delay,
-    BestMode,
-    Hdr,
     Steam,
     ChooseGames,
     SortBy,
@@ -39,11 +37,9 @@ const LANGUAGES: [Option<Language>; 4] = [
 
 impl Row {
     /// In the order of the screen. Those of a category are together.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 14] = [
         Self::KnownDisplays,
         Self::Delay,
-        Self::BestMode,
-        Self::Hdr,
         Self::Steam,
         Self::ChooseGames,
         Self::SortBy,
@@ -68,7 +64,7 @@ impl Row {
 
     pub fn category(self) -> Label {
         match self {
-            Self::KnownDisplays | Self::Delay | Self::BestMode | Self::Hdr => Label::Display,
+            Self::KnownDisplays | Self::Delay => Label::Display,
             Self::Steam | Self::ChooseGames | Self::SortBy => Label::Games,
             Self::ButtonIcons | Self::BatteryWarning => Label::Controller,
             Self::Language | Self::Animations | Self::TextSize | Self::Sounds => Label::Appearance,
@@ -80,8 +76,6 @@ impl Row {
         match self {
             Self::KnownDisplays => Label::KnownDisplays,
             Self::Delay => Label::Delay,
-            Self::BestMode => Label::BestMode,
-            Self::Hdr => Label::Hdr,
             Self::Steam => Label::Steam,
             Self::ChooseGames => Label::ChooseGames,
             Self::SortBy => Label::SortBy,
@@ -102,9 +96,7 @@ impl Row {
         match self {
             Self::KnownDisplays | Self::ChooseGames => &[],
             Self::Delay => &[Label::None, Label::FiveSeconds, Label::TenSeconds],
-            Self::BestMode | Self::Hdr | Self::Steam | Self::Startup | Self::Mouse => {
-                &[Label::On, Label::Off]
-            }
+            Self::Steam | Self::Startup | Self::Mouse => &[Label::On, Label::Off],
             Self::SortBy => &[Label::LastPlayed, Label::ByName, Label::MostPlayed],
             Self::ButtonIcons => &[Label::Automatic, Label::Xbox, Label::PlayStation],
             Self::BatteryWarning => &[Label::At20, Label::At10, Label::Never],
@@ -126,8 +118,6 @@ impl Row {
         match self {
             Self::KnownDisplays | Self::ChooseGames => 0,
             Self::Delay => index(&DELAYS, settings.delay_seconds),
-            Self::BestMode => usize::from(!settings.best_mode),
-            Self::Hdr => usize::from(!settings.hdr),
             Self::Steam => usize::from(!settings.steam),
             Self::SortBy => index(&SORTS, settings.sort),
             Self::ButtonIcons => index(&ICONS, settings.icons),
@@ -151,8 +141,6 @@ impl Row {
         match self {
             Self::KnownDisplays | Self::ChooseGames => {}
             Self::Delay => settings.delay_seconds = DELAYS[value],
-            Self::BestMode => settings.best_mode = is_first,
-            Self::Hdr => settings.hdr = is_first,
             Self::Steam => settings.steam = is_first,
             Self::SortBy => settings.sort = SORTS[value],
             Self::ButtonIcons => settings.icons = ICONS[value],

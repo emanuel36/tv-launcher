@@ -8,8 +8,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tv_core::displays::{Display, Mode};
+use tv_core::displays::{Display, Mode, Picture};
 use tv_core::settings::Settings;
+use tv_core::trial::Shown;
 use tv_core::tv_session::{Before, HdrUndo};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -39,6 +40,8 @@ const TRY_SOUND: Duration = Duration::from_secs(1);
 /// connects late.
 const UNDO_AGAIN: Duration = Duration::from_secs(60);
 const TRY_UNDO: Duration = Duration::from_secs(1);
+/// How long to try to leave a picture that the user did not want, before Windows takes its own.
+const GO_BACK: Duration = Duration::from_secs(10);
 /// Windows waits about 5 s for each program when it ends.
 const END: Duration = Duration::from_secs(4);
 /// How often to see which output has the sound.
@@ -55,7 +58,7 @@ pub struct Options {
     pub before: PathBuf,
     /// Only for the proofs: hides every display while this file has a `0`.
     pub fake: Option<PathBuf>,
-    /// Only for the proofs: used instead of the best mode.
+    /// Only for the proofs: used instead of the best mode of a display.
     pub mode: Option<Mode>,
 }
 
@@ -64,6 +67,17 @@ pub enum Order {
     Apply {
         id: String,
         only_sound: bool,
+    },
+    /// Shows this picture on the display of the session, whatever is saved, and answers with
+    /// `Shown`. Starts a session if there is none.
+    Show {
+        id: String,
+        picture: Picture,
+    },
+    /// The same, for the picture that was there before. It is tried until it works.
+    GoBack {
+        id: String,
+        picture: Picture,
     },
     /// Undoes everything, and then answers.
     Undo(Sender<()>),
@@ -75,6 +89,8 @@ pub enum News {
     Displays(Vec<Display>),
     /// The picture is ready. The sound may come later.
     Ready,
+    /// The picture that was asked for, and what came out of it.
+    Shown(Picture, Shown),
     /// A line for the log.
     Note(String),
     /// Windows wants to end, and may still not do it.
@@ -176,11 +192,18 @@ struct Worker<T> {
     session: Option<Session>,
     /// Until when to go on undoing the last one, and when to try again.
     undoing: Option<(Duration, Duration)>,
+    /// The same, for going back to the picture before.
+    going_back: Option<(Duration, Duration)>,
 }
 
 /// What was done to the display of the session.
 struct Session {
     id: String,
+    /// The launcher opens by itself on it. On the others, only a picture that the user chose for
+    /// them changes.
+    is_auto: bool,
+    /// The one that was asked for last. Without it, the one of the settings counts.
+    picture: Option<Picture>,
     has_mode: bool,
     has_hdr: bool,
     /// Until when to look for its sound output, and when to try again.
@@ -204,6 +227,7 @@ impl<T: Fn(News)> Worker<T> {
             next_sound: Duration::ZERO,
             session: None,
             undoing: None,
+            going_back: None,
             options,
             tell,
         }
@@ -215,6 +239,7 @@ impl<T: Fn(News)> Worker<T> {
             let is_finding = self.session.as_ref().is_some_and(|it| it.finding.is_some());
             let is_busy = is_finding
                 || self.undoing.is_some()
+                || self.going_back.is_some()
                 || self.settle.0.is_some()
                 || self.options.fake.is_some()
                 || self.early.is_on(self.now());
@@ -223,6 +248,13 @@ impl<T: Fn(News)> Worker<T> {
                 Ok(Work::Woke) => self.wake_up(),
                 Ok(Work::Pass(news)) => (self.tell)(news),
                 Ok(Work::Order(Order::Apply { id, only_sound })) => self.apply(id, only_sound),
+                Ok(Work::Order(Order::Show { id, picture })) => _ = self.show(&id, picture),
+                Ok(Work::Order(Order::GoBack { id, picture })) => {
+                    if self.show(&id, picture) == Shown::Refused {
+                        let now = self.now();
+                        self.going_back = Some((now + GO_BACK, now + TRY_UNDO));
+                    }
+                }
                 Ok(Work::Order(Order::Undo(done))) => {
                     self.undo();
                     let _ = done.send(());
@@ -265,6 +297,11 @@ impl<T: Fn(News)> Worker<T> {
             && now >= next
         {
             self.undo_again(now >= until);
+        }
+        if let Some((until, next)) = self.going_back
+            && now >= next
+        {
+            self.go_back_again(until);
         }
         if now >= self.next_sound && self.settle.0.is_none() {
             self.next_sound = now + LOOK_SOUND;
@@ -316,64 +353,159 @@ impl<T: Fn(News)> Worker<T> {
     }
 
     fn apply(&mut self, id: String, only_sound: bool) {
-        self.settings = self.options.settings.read();
-        let now = self.now();
-        let screen = self.screens.iter().find(|it| it.display.id == id).cloned();
-        // The program that streams it takes care of its picture and sound.
-        let is_virtual = screen.as_ref().is_some_and(|it| it.display.is_virtual);
-        if self.session.as_ref().is_none_or(|session| session.id != id) {
-            let finds_sound = self.settings.sound && !is_virtual;
-            self.session = Some(Session {
-                id: id.clone(),
-                has_mode: false,
-                has_hdr: false,
-                finding: finds_sound.then_some((now + FIND_SOUND, now)),
-                output: None,
-            });
-        }
-        if let Some(screen) = screen.filter(|_| !only_sound && !is_virtual) {
-            self.apply_mode(&screen);
-            self.apply_hdr(&screen);
+        let screen = self.begin(&id);
+        if let Some(screen) = screen.filter(|_| !only_sound) {
+            self.apply_picture(&screen);
         }
         (self.tell)(News::Ready);
     }
 
-    fn apply_mode(&mut self, screen: &Screen) {
-        let best = self.options.mode.or_else(|| screen.best_mode());
-        let Some(mode) = best.filter(|_| self.settings.best_mode) else {
+    fn show(&mut self, id: &str, picture: Picture) -> Shown {
+        let screen = self.begin(id);
+        if let Some(session) = &mut self.session {
+            session.picture = Some(picture);
+            session.has_hdr = false;
+        }
+        let shown = screen.map_or(Shown::Refused, |screen| self.apply_picture(&screen));
+        // Windows does not tell of every change.
+        self.settle.event(self.now());
+        (self.tell)(News::Shown(picture, shown));
+        shown
+    }
+
+    /// The picture before was refused, maybe because the display was not ready.
+    fn go_back_again(&mut self, until: Duration) {
+        self.going_back = None;
+        let Some(session) = &mut self.session else {
             return;
         };
+        session.has_hdr = false;
+        let id = session.id.clone();
+        let screen = self.screens.iter().find(|it| it.display.id == id).cloned();
+        let shown = screen.map_or(Shown::Refused, |screen| self.apply_picture(&screen));
+        let now = self.now();
+        self.settle.event(now);
+        if shown != Shown::Refused {
+            self.note("the picture before is back");
+        } else if now < until {
+            self.going_back = Some((until, now + TRY_UNDO));
+        } else {
+            self.note("the picture before does not come back");
+            self.undo_mode();
+            self.undo_hdr(|it| it == id);
+        }
+    }
+
+    /// Starts a session on a display, unless it is the one that there is, and returns the display
+    /// if it is connected.
+    fn begin(&mut self, id: &str) -> Option<Screen> {
+        self.settings = self.options.settings.read();
+        self.going_back = None;
+        if self.session.as_ref().is_some_and(|it| it.id != id) {
+            self.undo();
+        }
+        let now = self.now();
+        let screen = self.screens.iter().find(|it| it.display.id == id).cloned();
+        // The program that streams it takes care of its picture and sound.
+        let is_virtual = screen.as_ref().is_some_and(|it| it.display.is_virtual);
+        let is_auto = self.settings.is_auto(id);
+        let finds_sound = self.settings.sound && is_auto && !is_virtual;
+        let finding = finds_sound.then_some((now + FIND_SOUND, now));
+        match &mut self.session {
+            // The user turned it on during the session.
+            Some(session) if is_auto && !session.is_auto => {
+                (session.is_auto, session.has_hdr, session.finding) = (true, false, finding);
+            }
+            Some(_) => {}
+            None => {
+                self.session = Some(Session {
+                    id: id.to_owned(),
+                    is_auto,
+                    picture: None,
+                    has_mode: false,
+                    has_hdr: false,
+                    finding,
+                    output: None,
+                });
+            }
+        }
+        screen
+    }
+
+    /// Gives a display the picture that the user wants there.
+    fn apply_picture(&mut self, screen: &Screen) -> Shown {
+        let Some(session) = self.session.as_ref().filter(|_| !screen.display.is_virtual) else {
+            return Shown::Same;
+        };
+        let saved = self.settings.picture(&session.id);
+        let picture = session.picture.unwrap_or(saved);
+        let is_auto = session.is_auto;
+        let outcomes = [
+            self.apply_mode(screen, &picture, is_auto),
+            self.apply_hdr(screen, &picture, is_auto),
+        ];
+        match outcomes {
+            _ if outcomes.contains(&Shown::Refused) => Shown::Refused,
+            _ if outcomes.contains(&Shown::Other) => Shown::Other,
+            _ => Shown::Same,
+        }
+    }
+
+    fn apply_mode(&mut self, screen: &Screen, picture: &Picture, is_auto: bool) -> Shown {
+        let can = &screen.display.can;
+        if can.modes.is_empty() {
+            return Shown::Same;
+        }
+        let is_best = is_auto && picture.size.is_none() && picture.hz.is_none();
+        let fake = self.options.mode.filter(|_| is_best);
+        let mode = fake.unwrap_or_else(|| can.mode_for(picture, is_auto));
         let start = Instant::now();
         match screen.set_mode(mode) {
-            Ok(false) => {}
+            Ok(false) => Shown::Same,
             Ok(true) => {
                 self.session.iter_mut().for_each(|it| it.has_mode = true);
                 let Mode { width, height, hz } = mode;
                 let took = start.elapsed().as_millis();
                 self.note(format!("mode {width}x{height}@{hz} in {took} ms"));
+                Shown::Other
             }
-            Err(error) => self.note(format!("mode: {}", error.message())),
+            Err(error) => {
+                self.note(format!("mode: {}", error.message()));
+                Shown::Refused
+            }
         }
     }
 
-    /// Once for each session, so that the user can turn it off.
-    fn apply_hdr(&mut self, screen: &Screen) {
+    /// Once for each session and each choice, so that the user can change it in Windows.
+    fn apply_hdr(&mut self, screen: &Screen, picture: &Picture, is_auto: bool) -> Shown {
         let is_done = |session: &mut Session| std::mem::replace(&mut session.has_hdr, true);
-        if !self.settings.hdr || self.session.as_mut().is_none_or(is_done) {
-            return;
+        if self.session.as_mut().is_none_or(is_done) {
+            return Shown::Same;
         }
-        if screen.hdr() != Some(false) {
-            return;
+        let Some(now) = screen.hdr() else {
+            return Shown::Same;
+        };
+        let id = &screen.display.id;
+        let before = self.before.hdr.get(id).copied().unwrap_or(now);
+        let wanted = picture.hdr.unwrap_or(is_auto || before);
+        if wanted == now {
+            return Shown::Same;
         }
-        self.before.start_hdr(&screen.display.id, false);
+        self.before.start_hdr(id, now);
         self.save();
         let start = Instant::now();
-        let outcome = screen.set_hdr(true);
+        let outcome = screen.set_hdr(wanted);
         let took = start.elapsed().as_millis();
-        self.note(match outcome {
-            Ok(()) => format!("HDR on in {took} ms"),
-            Err(error) => format!("HDR: {}", error.message()),
-        });
+        match outcome {
+            Ok(()) => {
+                self.note(format!("HDR is {wanted} in {took} ms"));
+                Shown::Other
+            }
+            Err(error) => {
+                self.note(format!("HDR: {}", error.message()));
+                Shown::Refused
+            }
+        }
     }
 
     /// Moves the sound to the display of the session, once its output is there.
@@ -428,7 +560,8 @@ impl<T: Fn(News)> Worker<T> {
             self.session.iter_mut().for_each(|it| it.output = None);
             return self.save();
         }
-        let Some(sound) = self.sound.as_ref().filter(|_| self.session.is_none()) else {
+        let is_on_tv = self.session.as_ref().is_some_and(|it| it.is_auto);
+        let Some(sound) = self.sound.as_ref().filter(|_| !is_on_tv) else {
             return;
         };
         let Some(current) = sound.default_output() else {
@@ -448,17 +581,21 @@ impl<T: Fn(News)> Worker<T> {
 
     fn undo(&mut self) {
         let is_moved = self.is_sound_moved();
-        let session = self.session.take();
-        if session.is_some_and(|session| session.has_mode) {
+        self.undo_mode();
+        (self.session, self.undoing, self.going_back) = (None, None, None);
+        let is_left = self.undo_hdr(|_| true) | self.undo_sound(is_moved, false);
+        self.go_on_undoing(is_left);
+    }
+
+    fn undo_mode(&mut self) {
+        let had_mode = |it: &mut Session| std::mem::take(&mut it.has_mode);
+        if self.session.as_mut().is_some_and(had_mode) {
             let outcome = displays::restore_modes();
             self.note(match outcome {
                 Ok(()) => "mode undone".into(),
                 Err(error) => format!("mode: {}", error.message()),
             });
         }
-        self.undoing = None;
-        let is_left = self.undo_hdr(|_| true) | self.undo_sound(is_moved, false);
-        self.go_on_undoing(is_left);
     }
 
     fn go_on_undoing(&mut self, is_left: bool) {
@@ -467,10 +604,13 @@ impl<T: Fn(News)> Worker<T> {
         self.undoing = is_left.then_some((until, now + TRY_UNDO));
     }
 
-    /// Tries what is left of the last session, unless another one began.
+    /// Tries what is left of the last session, unless another one began that needs it.
     fn undo_again(&mut self, is_last: bool) {
-        let is_left = self.session.is_none()
-            && self.undo_hdr(|_| true) | self.undo_sound(false, is_last)
+        let session = self.session.as_ref();
+        let is_over = session.is_none_or(|it| !it.is_auto);
+        let id = session.map(|it| it.id.clone());
+        let is_left = is_over
+            && self.undo_hdr(|it| Some(it) != id.as_deref()) | self.undo_sound(false, is_last)
             && !is_last;
         self.go_on_undoing(is_left);
     }

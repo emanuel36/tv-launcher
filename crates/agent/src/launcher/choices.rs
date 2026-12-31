@@ -8,7 +8,6 @@ use tv_core::settings::Settings;
 
 use super::games::{Program, Work};
 use super::{Launcher, log_name};
-use crate::tv::Order;
 
 impl Launcher {
     /// Changes the settings. If they cannot be saved now, they are later.
@@ -29,30 +28,22 @@ impl Launcher {
             return;
         }
         self.change(move |settings| row.set(settings, value));
-        match row {
-            Row::Steam | Row::SortBy => {
-                self.send_games();
-            }
-            // What was turned on is applied now. The rest stays as it is until the next session.
-            Row::BestMode | Row::Hdr if value == 0 && self.current.is_none() => {
-                if let Some(id) = self.tv.session.display().map(str::to_owned) {
-                    let _ = self.tv.orders.send(Order::Apply {
-                        id,
-                        only_sound: false,
-                    });
-                }
-            }
-            _ => {}
+        if matches!(row, Row::Steam | Row::SortBy) {
+            self.send_games();
         }
     }
 
     pub(super) fn set_auto(&mut self, id: &str, is_on: bool) {
         self.log(format!("a display opens by itself: {is_on}"));
-        let id = id.to_owned();
+        let known = id.to_owned();
         self.change(move |settings| {
-            let known = settings.displays.iter_mut().find(|it| it.id == id);
+            let known = settings.displays.iter_mut().find(|it| it.id == known);
             known.into_iter().for_each(|it| it.auto = is_on);
         });
+        if is_on && self.tv.session.is_by_hand() && self.tv.session.display() == Some(id) {
+            self.tv.session.stop_being_by_hand();
+            self.apply_again();
+        }
     }
 
     pub(super) fn show_game(&mut self, id: &str, is_shown: bool) {
@@ -84,7 +75,7 @@ impl Launcher {
         // The user may have changed it in Windows.
         settings.startup = self.startup.is_on();
         self.send(&ToUi::Settings(Box::new(settings)));
-        let ids = self.tv.connected();
-        self.send(&ToUi::Connected(ids));
+        let connected = self.tv.connected();
+        self.send(&ToUi::Connected(connected));
     }
 }

@@ -22,5 +22,6 @@ pub mod specs;
 pub mod steam;
 pub mod texts;
 pub mod transition;
+pub mod trial;
 pub mod tv_session;
 pub mod vdf;

@@ -1,14 +1,12 @@
 //! The names of the parts of the PC, as short as people say them.
 
-/// The line with what the PC has. What is not known stays out of it.
-pub fn line(processor_name: &str, graphics_name: &str, memory_gb: u64) -> String {
+/// The processor, the graphics card and the memory. What is not known is empty.
+pub fn names(processor_name: &str, graphics_name: &str, memory_gb: u64) -> [String; 3] {
     let memory = match memory_gb {
         0 => String::new(),
         size => format!("{size} GB"),
     };
-    let parts = [processor(processor_name), graphics(graphics_name), memory];
-    let known: Vec<String> = parts.into_iter().filter(|it| !it.is_empty()).collect();
-    known.join(" · ")
+    [processor(processor_name), graphics(graphics_name), memory]
 }
 
 /// Such as `Ryzen 3 3300X`, from the name that the processor gives itself.
@@ -98,14 +96,14 @@ mod tests {
     }
 
     #[test]
-    fn what_is_not_known_stays_out() {
+    fn what_is_not_known_is_empty() {
         let name = [
             "AMD Ryzen 3 3300X 4-Core Processor",
             "NVIDIA GeForce GTX 1660 SUPER",
         ];
-        let all = "Ryzen 3 3300X · GTX 1660 SUPER · 16 GB";
-        assert_eq!(line(name[0], name[1], 16), all);
-        assert_eq!(line("", name[1], 0), "GTX 1660 SUPER");
-        assert_eq!(line("", " ", 0), "");
+        let all = ["Ryzen 3 3300X", "GTX 1660 SUPER", "16 GB"];
+        assert_eq!(names(name[0], name[1], 16), all);
+        assert_eq!(names("", name[1], 0), ["", "GTX 1660 SUPER", ""]);
+        assert_eq!(names("", " ", 0), ["", "", ""]);
     }
 }

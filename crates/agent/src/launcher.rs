@@ -158,6 +158,8 @@ pub fn run(options: Options) -> Outcome<()> {
             launcher.follow_tv(Some(Happened::Called));
             // Ready before the interface asks for them.
             launcher.find_games(false);
+            // From the Start menu.
+            launcher.come_by_mouse();
             launcher.open_ui()
         }
     };
@@ -209,6 +211,8 @@ struct Launcher {
     /// Times left to bring the interface to the front, and who wants it there.
     tries: u32,
     asked: Asked,
+    /// It comes to the front because of this program, and not of a click.
+    is_called: bool,
     /// Windows that were minimized for it.
     minimized: Vec<HWND>,
     was_in_front: bool,
@@ -229,6 +233,8 @@ struct Launcher {
     connected: [bool; SLOTS],
     next_search: Duration,
     batteries: [Battery; SLOTS],
+    /// The same as it was read, to believe it only the second time.
+    last_read: [Battery; SLOTS],
     next_batteries: Duration,
     /// What the interface knows of the controllers, and whether it shows all of it.
     told_pads: Vec<Pad>,
@@ -284,6 +290,7 @@ impl Launcher {
             section: None,
             tries: 0,
             asked: Asked::default(),
+            is_called: false,
             minimized: Vec::new(),
             was_in_front: false,
             session: Session::new(),
@@ -301,6 +308,7 @@ impl Launcher {
             connected: [false; SLOTS],
             next_search: Duration::ZERO,
             batteries: [Battery::Unknown; SLOTS],
+            last_read: [Battery::Unknown; SLOTS],
             next_batteries: Duration::ZERO,
             told_pads: Vec::new(),
             shows_pads: false,
@@ -341,6 +349,7 @@ impl Launcher {
                     || self.current.is_some()
                     || self.power.is_some()
                     || self.opens_later
+                    || self.tv.is_trying()
                     || self.tv.session.is_waiting()
                 {
                     LOOK
@@ -358,7 +367,7 @@ impl Launcher {
             if in_front && !self.was_in_front {
                 // The user may still hold a button of the game that closed.
                 self.pads.ignore_held();
-                self.ignore_mouse();
+                self.arrive();
                 // Only here, as it is still in front for a moment after it is minimized.
                 self.tv.is_away = false;
                 if matches!(self.session.status(), Status::Running(_)) {
@@ -377,6 +386,7 @@ impl Launcher {
             }
             self.was_in_front = in_front;
             self.follow_tv(None);
+            self.follow_trial();
             self.follow_mouse(in_front);
             self.read_pads(in_front);
             self.follow_power();
@@ -443,6 +453,8 @@ impl Launcher {
                 }
                 FromUi::Set(row, value) => self.set(row, value),
                 FromUi::Auto(id, is_on) => self.set_auto(&id, is_on),
+                FromUi::Picture(id, picture) => self.choose_picture(id, picture),
+                FromUi::KeepPicture(is_good) => self.keep_picture(is_good),
                 FromUi::Show(id, is_shown) => self.show_game(&id, is_shown),
                 FromUi::SetUp => self.change(|settings| settings.is_set_up = true),
                 FromUi::Search => self.find_games(true),
@@ -465,7 +477,7 @@ impl Launcher {
                 return Ok(false);
             }
             Event::Tv(news) => self.hear_tv(news),
-            Event::Signal(Signal::Open) | Event::Tray(Choice::Open) => self.show(),
+            Event::Signal(Signal::Open) | Event::Tray(Choice::Open) => self.show_by_mouse(),
             Event::Tray(Choice::Settings) => self.show_section(Section::Settings),
             Event::Tray(Choice::ChooseGames) => self.show_section(Section::ChooseGames),
             Event::Tray(Choice::Startup) => {
@@ -478,9 +490,16 @@ impl Launcher {
                 return Ok(false);
             }
             Event::UiClosed(number) if Some(number) == current => {
-                if let Some(mut ui) = self.ui.take() {
-                    let code = ui.process.wait().ok().and_then(|status| status.code());
-                    self.log(format!("interface closed by itself: {code:?}"));
+                let ui = self.ui.take();
+                let code = ui.and_then(|mut ui| ui.process.wait().ok()?.code());
+                self.log(format!("interface closed by itself: {code:?}"));
+                self.end_trial();
+                // Without an error, the user closed its window, which is the same as Exit. While a
+                // game is open, it is needed again later. Windows may also be ending.
+                if code == Some(0) && self.current.is_none() && self.may_open() {
+                    self.close_ui();
+                    self.follow_tv(Some(Happened::Exit));
+                    return Ok(true);
                 }
                 // Over a running game, it waits until the game ends.
                 if self
@@ -565,6 +584,7 @@ impl Launcher {
             is_ready: false,
         });
         self.is_covering = false;
+        self.is_called = true;
         self.log("interface opened");
         Ok(())
     }
@@ -633,6 +653,7 @@ impl Launcher {
     /// The same, but starts to try in the next turn of the loop.
     fn come_soon(&mut self, asked: Asked) {
         (self.tries, self.asked) = (TRIES, asked);
+        self.is_called = !self.is_ui_in_front();
         self.minimized.clear();
     }
 
@@ -661,6 +682,7 @@ impl Launcher {
         }
         self.tries = self.tries.saturating_sub(1);
         if self.tries == 0 {
+            self.is_called = false;
             // It did not help, so the user gets back what was there.
             for window in self.minimized.drain(..).rev() {
                 restore(window);
@@ -715,12 +737,17 @@ impl Launcher {
         if has_changed || now >= self.next_batteries {
             self.next_batteries = now + READ_BATTERIES;
             // Only those that are there, as the others are slow.
-            self.batteries = std::array::from_fn(|slot| match connected[slot] {
+            let read = std::array::from_fn(|slot| match connected[slot] {
                 true => source.battery(slot as u32),
                 false => Battery::Unknown,
             });
+            self.batteries = std::array::from_fn(|slot| read[slot].after(self.last_read[slot]));
+            self.last_read = read;
         }
         let in_use = samples.iter().flatten().any(Sample::in_use);
+        if in_use {
+            self.use_controller();
+        }
         if self.awake.update(now, in_use) {
             system::keep_awake();
         }
@@ -816,7 +843,7 @@ impl Launcher {
     /// The same, on one of its screens.
     fn show_section(&mut self, section: Section) {
         self.section = Some(section);
-        self.show();
+        self.show_by_mouse();
     }
 }
 

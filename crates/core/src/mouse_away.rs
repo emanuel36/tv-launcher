@@ -5,19 +5,23 @@ use std::time::Duration;
 /// More than this within `WINDOW` is on purpose. In pixels.
 const LEAST: i32 = 20;
 const WINDOW: Duration = Duration::from_millis(300);
+/// How long the pointer does not count after the controller is used.
+const HANDS: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Default)]
 pub struct MouseAway {
     /// Recent places, with the last moment when the pointer was in each one.
     recent: Vec<(Duration, (i32, i32))>,
     ignored: Duration,
+    /// Nothing counts before the controller is used.
+    waits: bool,
 }
 
 impl MouseAway {
     /// Takes the place of the pointer and returns whether it was just moved on purpose. `now` is
     /// any clock that only moves forward.
     pub fn update(&mut self, now: Duration, position: (i32, i32)) -> bool {
-        if now < self.ignored {
+        if self.waits || now < self.ignored {
             self.recent.clear();
             return false;
         }
@@ -36,6 +40,17 @@ impl MouseAway {
             _ => self.recent.push((now, position)),
         }
         false
+    }
+
+    /// Whoever brought the launcher used the mouse, so it stays until the controller is used.
+    pub fn wait_for_controller(&mut self) {
+        self.waits = true;
+    }
+
+    /// The controller is in use now, and Steam may move the pointer with its sticks.
+    pub fn use_controller(&mut self, now: Duration) {
+        self.waits = false;
+        self.ignore_until(now + HANDS);
     }
 
     /// Something else is about to move the pointer, such as another size of the screen.
@@ -77,6 +92,16 @@ mod tests {
         assert!(!mouse.update(ms(5010), (15, 0)));
         assert!(mouse.update(ms(5020), (15, 20)));
         assert!(!mouse.update(ms(5030), (15, 20)));
+    }
+
+    #[test]
+    fn whoever_brought_it_with_the_mouse_can_move_it() {
+        let mut mouse = MouseAway::default();
+        mouse.wait_for_controller();
+        assert_eq!(count(&mut mouse, 0, 1000, 2000), 0);
+        mouse.use_controller(ms(5000));
+        assert_eq!(count(&mut mouse, 5010, 400, 800), 0);
+        assert!(count(&mut mouse, 6000, 100, 200) > 0);
     }
 
     #[test]

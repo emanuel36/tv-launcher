@@ -21,11 +21,59 @@ component PadDrawing inherits Path {
     commands: "M7.4 6C4.3 6 2.6 9 2 13.2c-.5 3.3.3 5.3 2 5.3 1.8 0 2.7-1.8 4-3.5h8c1.3 1.7 2.2 3.5 4 3.5 1.7 0 2.5-2 2-5.3C21.4 9 19.7 6 16.6 6c-1.2 0-1.7.7-2.6.7h-4C9.1 6.7 8.6 6 7.4 6Z";
 }
 
+// What the PC has. What is not known is empty.
+export struct Specs {
+    processor: string,
+    graphics: string,
+    memory: string,
+}
+
+component Pill inherits Rectangle {
+    in property <string> text;
+    // The drawing, in a square of 24.
+    in property <string> icon;
+    in property <length> u;
+
+    height: 1.4 * root.u + 1.2 * Look.text * root.u;
+    border-radius: self.height / 2;
+    border-width: 0.1 * root.u;
+    border-color: #ffffff1c;
+    background: #22252ed8;
+
+    HorizontalLayout {
+        padding-left: 0.9 * root.u;
+        padding-right: 1.1 * root.u;
+        spacing: 0.6 * root.u;
+
+        VerticalLayout {
+            alignment: center;
+
+            Path {
+                width: 1.5 * Look.text * root.u;
+                height: self.width;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                stroke: #85b7eb;
+                stroke-width: self.width * 1.8 / 24;
+                stroke-line-cap: round;
+                commands: root.icon;
+            }
+        }
+
+        Text {
+            vertical-alignment: center;
+            text: root.text;
+            color: #ffffffd8;
+            font-size: 1.2 * Look.text * root.u;
+        }
+    }
+}
+
 // The clock and the controller, over the screens that are not of a game.
 export component Status inherits Rectangle {
     in property <string> clock;
-    // What the PC has, or empty to leave it out.
-    in property <string> specs;
+    in property <Specs> specs;
+    in property <bool> shows-specs;
     in property <bool> controller;
     // From 1 to 4, or 0 if it does not tell.
     in property <int> level;
@@ -44,16 +92,30 @@ export component Status inherits Rectangle {
         font-weight: 550;
     }
 
-    Text {
+    if root.shows-specs: HorizontalLayout {
         x: time.x + time.width + 2 * root.u;
-        y: time.y;
-        width: min(self.preferred-width, 60 * root.u);
-        height: time.height;
-        vertical-alignment: center;
-        text: root.specs;
-        color: #ffffffa0;
-        font-size: 1.3 * Look.text * root.u;
-        overflow: elide;
+        y: time.y + (time.height - self.height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        spacing: 0.8 * root.u;
+
+        if root.specs.processor != "": Pill {
+            text: root.specs.processor;
+            icon: "M6 6H18V18H6Z M10 10H14V14H10Z M9 6V3 M15 6V3 M9 21V18 M15 21V18 M3 9H6 M3 15H6 M18 9H21 M18 15H21";
+            u: root.u;
+        }
+
+        if root.specs.graphics != "": Pill {
+            text: root.specs.graphics;
+            icon: "M2 5V20 M2 7H22V16H2 M6 16V19H13V16 M13 11.5A2.5 2.5 0 1 0 18 11.5A2.5 2.5 0 1 0 13 11.5 M6 10V13 M9 10V13";
+            u: root.u;
+        }
+
+        if root.specs.memory != "": Pill {
+            text: root.specs.memory;
+            icon: "M2 7H22V16H2Z M7 10V13 M12 10V13 M17 10V13 M5 16V19 M9.7 16V19 M14.3 16V19 M19 16V19";
+            u: root.u;
+        }
     }
 
     HorizontalLayout {

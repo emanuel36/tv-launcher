@@ -10,7 +10,6 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use tv_core::gesture::{GUIDE, MENU};
-use tv_core::rows::Row;
 use tv_core::settings::Settings;
 
 use crate::files;
@@ -27,6 +26,7 @@ const NAME: &str = "TV Launcher proof";
 const A: u16 = 0x1000;
 const B: u16 = 0x2000;
 const DOWN: u16 = 0x0002;
+const LB: u16 = 0x0100;
 const RIGHT: u16 = 0x0008;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -198,9 +198,8 @@ fn prove_startup(proof: &mut Proof) -> Outcome<()> {
     if startup::read(NAME).is_some() {
         return Err("the entry of the proof is there already".into());
     }
-    let place = Row::ALL.iter().position(|row| *row == Row::Startup);
-    proof.press(&[MENU])?;
-    proof.press(&vec![DOWN; place.ok_or("no row")?])?;
+    // The last category is the one before the first, and it is the second row there.
+    proof.press(&[MENU, LB, DOWN])?;
     for is_on in [true, false, true] {
         proof.press(&[RIGHT])?;
         let is_right = |_: &Stage| Ok(entry.0.is_on() == is_on);

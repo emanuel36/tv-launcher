@@ -121,6 +121,26 @@ impl Case {
 /// Runs the proof and writes one line for each run, ending with `RESULT <ok>/<runs>`. Each run has
 /// a log of its own next to it.
 pub fn run(case: Case, runs: u32, log: &Path) -> Outcome<()> {
+    let own = State::now()?;
+    let outcome = move_sound_away().and_then(|()| run_all(case, runs, log));
+    own.put_back()?;
+    outcome
+}
+
+/// The session moves the sound to the display, so it has to be somewhere else before.
+fn move_sound_away() -> Outcome<()> {
+    let sound = Sound::new()?;
+    let of_screen = the_screen()?.container().and_then(|it| sound.output_of(it));
+    if let Some(output) = of_screen.filter(|it| sound.default_output().as_ref() == Some(it)) {
+        let other = sound
+            .another(&output)
+            .ok_or("there is no other sound output")?;
+        sound.set_default(&other)?;
+    }
+    Ok(())
+}
+
+fn run_all(case: Case, runs: u32, log: &Path) -> Outcome<()> {
     let before = State::now()?;
     let mut lines = vec![format!("CASE {case:?} from {} Hz", before.mode.hz)];
     let mut ok = 0;
@@ -164,6 +184,7 @@ fn run_once(case: Case, log: &Path, before: &State) -> Outcome<Vec<&'static str>
             id: tv.display.id.clone(),
             name: tv.display.name.clone(),
             auto: case != Case::Off,
+            ..Known::default()
         }],
         is_set_up: true,
         ..Settings::default()

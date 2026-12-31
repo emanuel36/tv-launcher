@@ -58,7 +58,7 @@ test page, vibration while navigating, screen saver, video on the selected game.
 ## Behavior
 
 **Known displays:** every display that is connected is added to a list in Settings, without asking
-anything. Each one has "Start automatically in full screen", off for new displays. With it on, the
+anything. Each one has "Open by itself on this display", off for new displays. With it on, the
 launcher opens by itself when that display connects. Virtual displays, such as those of streaming
 programs, are listed too, but picture and sound are never changed on them, as the streaming program
 takes care of both.
@@ -87,8 +87,9 @@ takes care of both.
   its own Xbox button option off. This is done once, with the user. **(proposal)**
 
 **TV session**
-- **Applies** only to displays that start automatically. On the others, the tap just opens the
-  launcher and changes nothing in Windows. **(proposal)**
+- **Applies** to displays where the launcher opens by itself. On the others, the tap just opens the
+  launcher, and only the picture that the user chose for that display changes, if there is one. See
+  `2026-12-30-picture-of-each-display-design.md`.
 - **Starts** when such a display becomes active, after the chosen delay, or when the launcher is
   opened on it. It opens on the last played game. The agent saves the current state, moves the sound
   to the TV, picks the highest refresh rate at the native resolution and turns HDR on. On the
@@ -116,8 +117,11 @@ takes care of both.
 
 **Mouse:** real movement, above a small threshold, minimizes the launcher; any controller button
 brings it back, except over another program in full screen, which may be using the controller. It
-only applies on displays that start automatically, and
-never during a game or while Big Picture is open.
+applies on every display, but never during a game, while Big Picture is open or while the
+controller is in use, as Steam may move the pointer with its sticks. Whoever opens or restores the
+launcher with the mouse can move it: it only counts after the controller is used.
+
+**Closing the window** from Windows, such as from the taskbar or with Alt+F4, is the same as Exit.
 
 **Windows sign-in:** the app only starts after sign-in. If Windows asks for a PIN at startup or
 after sleep, a keyboard is needed. That is solved in Windows, not in the app.
@@ -244,10 +248,9 @@ category, and so do left and right on the tabs, which are above the first option
 through the options; left and right change the value, saved at once. The first value is the default unless noted.
 
 - **Display**
-  - Known displays: a list with "Start automatically in full screen" for each one, off by default
+  - Known displays: a list, where each one opens its page: resolution, refresh rate, HDR and
+    whether the launcher opens by itself on it, off by default
   - Delay before opening: none, 5 s (default), 10 s
-  - Best resolution and refresh rate: on, off
-  - HDR: on, off
 - **Games**
   - Steam: on, off
   - Choose games: opens the grid
@@ -255,7 +258,8 @@ through the options; left and right change the value, saved at once. The first v
 - **Controller**
   - Button icons: automatic, Xbox, PlayStation
   - Low battery warning: at 20%, at 10%, never. A controller that only reports a level warns at the
-    lowest one, unless set to never. One that reports nothing never warns
+    lowest one, unless set to never. One that reports nothing never warns, and the row only shows
+    while a controller that reports its battery is connected
 - **Appearance**
   - Language: same as Windows, English, Português, Español
   - Animations: full, reduced

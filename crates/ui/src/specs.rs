@@ -1,6 +1,6 @@
 //! What the PC has, for the main screen.
 
-use tv_core::specs::line;
+use tv_core::specs::names;
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
@@ -9,10 +9,10 @@ use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGet
 use windows::Win32::System::SystemInformation::GetPhysicallyInstalledSystemMemory;
 use windows::core::w;
 
-/// Asks Windows, which takes a moment.
-pub fn read() -> String {
+/// The processor, the graphics card and the memory. Asks Windows, which takes a moment.
+pub fn read() -> [String; 3] {
     let name = |name: Option<String>| name.unwrap_or_default();
-    line(&name(processor()), &name(graphics()), memory())
+    names(&name(processor()), &name(graphics()), memory())
 }
 
 fn processor() -> Option<String> {
@@ -63,8 +63,8 @@ mod tests {
     #[test]
     fn reads_this_pc() {
         let specs = read();
-        println!("{specs}");
-        assert_eq!(specs.split(" · ").count(), 3, "{specs}");
-        assert!(specs.ends_with(" GB"), "{specs}");
+        println!("{specs:?}");
+        assert!(specs.iter().all(|it| !it.is_empty()), "{specs:?}");
+        assert!(specs[2].ends_with(" GB"), "{specs:?}");
     }
 }

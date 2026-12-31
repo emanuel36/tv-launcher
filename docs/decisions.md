@@ -183,3 +183,22 @@ Asked for on 2026-12-30, after using the installed launcher, and chosen from thr
    not want live use or temperature. Not chosen: a list with icons, and a band with titles.
 6. **Games that always run as administrator:** the user had that turned off for two games, so that
    Windows no longer asks each time.
+
+Later on the same day, after more use:
+
+1. **Mouse:** it takes the launcher away on every display, and not only on those that start by
+   themselves. This replaces the rule of the feasibility review. The mouse does not count while the
+   controller is in use, nor before it, if the launcher was opened or restored with the mouse.
+2. **Low battery warning:** the option only shows while a controller that reports its battery is
+   connected. "Almost empty" counts when it is read twice in a row.
+3. **Sounds:** made six times louder and twice as long, and then put back at the request of the
+   user.
+4. **Closing its window** from Windows is the same as Exit. It used to open again, as after an
+   error.
+5. **Picture of each display:** resolution, refresh rate and HDR are chosen for each display, on a
+   page of its own, in place of the two options for all of them. This also replaces "Best mode and
+   HDR act at once". What was turned off there before counts as automatic now. Not chosen: rows in
+   the Display tab, and a Video tab with profiles.
+6. **New picture:** it is applied with A, and goes back in 10 s without an answer.
+7. **Specs of the PC:** three pills with icons, in place of the line. Not chosen: a card with the
+   name of the PC, and a band with large numbers.
