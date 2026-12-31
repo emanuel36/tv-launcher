@@ -12,6 +12,7 @@ pub mod install;
 pub mod launcher;
 pub mod pad_source;
 pub mod played;
+pub mod playstation;
 pub mod power;
 pub mod processes;
 pub mod programs;

@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 use tv_core::battery::Battery;
 use tv_core::pad_input::Sample;
+use tv_core::pads::SLOTS;
 
+use crate::playstation::PlayStation;
 use crate::xinput::XInput;
 
 pub trait PadSource {
@@ -15,13 +17,38 @@ pub trait PadSource {
     fn battery(&self, slot: u32) -> Battery;
 }
 
-impl PadSource for XInput {
+/// The real controllers. XInput fills the slots from the first one, so those of PlayStation, which
+/// it does not know, take them from the last one.
+pub struct Controllers {
+    xinput: Option<XInput>,
+    playstation: PlayStation,
+}
+
+impl Controllers {
+    pub fn start() -> Self {
+        Self {
+            xinput: XInput::load().ok(),
+            playstation: PlayStation::start(),
+        }
+    }
+
+    fn playstation(&self, slot: u32) -> Option<Sample> {
+        let from_last = (SLOTS - 1).checked_sub(slot as usize)?;
+        self.playstation.samples().get(from_last).copied()
+    }
+}
+
+impl PadSource for Controllers {
     fn sample(&self, slot: u32) -> Option<Sample> {
-        XInput::sample(self, slot)
+        let xbox = || self.xinput.as_ref()?.sample(slot);
+        self.playstation(slot).or_else(xbox)
     }
 
     fn battery(&self, slot: u32) -> Battery {
-        XInput::battery(self, slot)
+        match (&self.xinput, self.playstation(slot)) {
+            (Some(xinput), None) => xinput.battery(slot),
+            _ => Battery::Unknown,
+        }
     }
 }
 

@@ -295,7 +295,8 @@ What Windows lets the app read:
 - **Without battery information:** the corner shows only the icon. The card shows the name, stick
   drift and session time, and hides battery, time left, connection and charging. XInput reports
   such a controller as "wired, full", and that must be read as "unknown", never as 100%.
-- **Input:** read through XInput for Xbox controllers, since it works in the background.
+- **Input:** read through XInput for Xbox controllers, since it works in the background. A DualShock
+  4 or DualSense, real or made by a streaming program, is read from its own reports.
   Windows.Gaming.Input gave no fresh data without focus.
 - **Xbox button:** the tap is read through an undocumented call, and Windows also opens Game Bar
   unless that is turned off. It cannot be the only way, hence Menu + View. The call answers on the
