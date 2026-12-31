@@ -62,6 +62,12 @@ impl Sound {
             .and_then(id)
     }
 
+    /// An output that is ready and is not this one.
+    pub fn another(&self, output: &str) -> Option<String> {
+        let ids = self.outputs().into_iter().filter_map(|device| id(&device));
+        ids.into_iter().find(|id| id != output)
+    }
+
     pub fn is_available(&self, output: &str) -> bool {
         self.outputs()
             .iter()
