@@ -11,6 +11,7 @@ use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use tv_core::settings::Settings;
 use tv_core::steam;
 use windows::Win32::Foundation::{CloseHandle, LPARAM, WPARAM};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
@@ -20,8 +21,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
+use crate::files;
 use crate::folder_games;
 use crate::foreground::{foreground, main_window, minimize, process_of, size_on_screen};
+use crate::launcher::SETTINGS;
 use crate::processes::{pids_in_folder, program_name, real_path};
 use crate::prove_return::FILE_NAME;
 use crate::system;
@@ -170,6 +173,7 @@ impl Stage {
             return Err("the game is already open".into());
         }
         let (_, root) = new_folder()?;
+        set_up(&root, [id.to_owned()])?;
         let mut command = agent(&root);
         command.args(["--only", id]);
         let pad = root.join("pad.txt");
@@ -217,6 +221,18 @@ impl Stage {
     pub fn is_over(&mut self, limit: Duration) -> Outcome<bool> {
         let start = Instant::now();
         while self.agent.try_wait()?.is_none() {
+            if start.elapsed() > limit {
+                return Ok(false);
+            }
+            sleep(POLL);
+        }
+        Ok(true)
+    }
+
+    /// Whether the interface closes, after the agent did.
+    pub fn is_gone(&self, limit: Duration) -> Outcome<bool> {
+        let start = Instant::now();
+        while self.ui()?.is_some() {
             if start.elapsed() > limit {
                 return Ok(false);
             }
@@ -492,10 +508,26 @@ pub(crate) fn fakes(game_args: &str) -> Outcome<(PathBuf, [PathBuf; 2], Command)
         "\"AppState\" { \"appid\" \"10\" \"name\" \"Fake Steam Game\" \"StateFlags\" \"4\" \
          \"installdir\" \"Fake Steam Game\" }",
     )?;
+    let found = folder_games::installed(std::slice::from_ref(&games));
+    set_up(&root, found.into_iter().map(|found| found.game.id))?;
+    let programs = root.join("programs");
+    fs::create_dir_all(&programs)?;
     let mut command = agent(&root);
     command.arg("--steam").arg(&steam);
+    command.arg("--programs").arg(&programs);
     command.arg("--games").arg(&games).arg("--offline");
     Ok((root, both.map(|game| real_path(&game)), command))
+}
+
+/// Writes the settings of someone who already chose these games.
+fn set_up(root: &Path, ids: impl IntoIterator<Item = String>) -> Outcome<()> {
+    let settings = Settings {
+        is_set_up: true,
+        chosen: ids.into_iter().map(|id| (id, true)).collect(),
+        ..Settings::default()
+    };
+    files::save(&root.join("data").join(SETTINGS), &settings)?;
+    Ok(())
 }
 
 /// Creates the folder of the proof, with copies of both programs, and returns the folder where they

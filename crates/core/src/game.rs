@@ -5,6 +5,10 @@ use std::path::PathBuf;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::battery::Pad;
+use crate::rows::Row;
+use crate::settings::Settings;
+
 /// An installed game. Times are in Unix seconds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Game {
@@ -33,7 +37,35 @@ pub struct Card {
     pub minutes: Option<u32>,
     pub last_played: Option<u64>,
     pub from_steam: bool,
+    /// The icon of its program, for when there is no cover.
+    pub icon: Option<PathBuf>,
     pub art: Art,
+}
+
+/// Something that the launcher can show, for the user to choose.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Found {
+    pub card: Card,
+    pub is_shown: bool,
+    /// The last search brought it.
+    pub is_new: bool,
+}
+
+/// A line of a folder of the PC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub name: String,
+    pub path: PathBuf,
+    pub kind: Kind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    Folder,
+    /// The program that is most likely the game of its folder.
+    Game,
+    Program,
+    Uninstaller,
 }
 
 /// Images of a game, as files that are ready to show.
@@ -66,6 +98,13 @@ pub enum Button {
     Down,
     A,
     B,
+    X,
+    Y,
+    /// The ones above the triggers.
+    L,
+    R,
+    Menu,
+    View,
 }
 
 /// What happens to the game that was opened, by its id.
@@ -106,8 +145,31 @@ pub enum ToUi {
     /// The game with this id was closed.
     Ended(String),
     Press(Button),
-    /// Whether a controller is connected.
-    Controller(bool),
+    /// The controllers that are connected.
+    Pads(Vec<Pad>),
+    Settings(Box<Settings>),
+    /// The ids of the displays that are connected.
+    Connected(Vec<String>),
+    /// Everything that can be shown. `Games` only has what is.
+    Found(Vec<Found>),
+    /// A search ended, with this many new things.
+    Searched(usize),
+    /// What is in a folder, or the drives without one.
+    Folder {
+        path: Option<PathBuf>,
+        entries: Vec<Entry>,
+    },
+    /// What a program is, and whether its images were already looked for in the store.
+    Recognized {
+        path: PathBuf,
+        card: Card,
+        is_searched: bool,
+    },
+    /// The program that was asked for is a game of the launcher now.
+    Added {
+        path: PathBuf,
+        card: Card,
+    },
     /// Asks the interface to put this window in front, which only the program in front may do.
     Front(isize),
     /// The user tapped the Xbox button, or held Menu and View, with the interface in front.
@@ -130,6 +192,22 @@ pub enum FromUi {
     /// Ends the running game without asking it.
     ForceClose,
     Exit,
+    /// Sets a row of the settings to one of its values.
+    Set(Row, usize),
+    /// Whether to open by itself on the display with this id.
+    Auto(String, bool),
+    /// Whether the launcher shows this game.
+    Show(String, bool),
+    /// The user finished the first use.
+    SetUp,
+    Search,
+    /// Asks for what is in a folder, or for the drives.
+    Browse(Option<PathBuf>),
+    /// Asks what a program is.
+    Look(PathBuf),
+    Add(PathBuf),
+    /// Whether the card of the controller is on the screen, so that it needs fresh numbers.
+    Watch(bool),
 }
 
 /// Writes a message as a single line, with its line break.
@@ -160,11 +238,38 @@ mod tests {
             minutes: Some(90),
             last_played: None,
             from_steam: true,
+            icon: None,
             art: art.clone(),
         };
+        let path = PathBuf::from(r"D:\Games");
         let id = String::from("steam-1");
         let to_ui = [
-            ToUi::Games(vec![card]),
+            ToUi::Games(vec![card.clone()]),
+            ToUi::Found(vec![Found {
+                card: card.clone(),
+                is_shown: true,
+                is_new: false,
+            }]),
+            ToUi::Folder {
+                path: Some(path.clone()),
+                entries: vec![Entry {
+                    name: "a.exe".into(),
+                    path: path.join("a.exe"),
+                    kind: Kind::Game,
+                }],
+            },
+            ToUi::Recognized {
+                path: path.clone(),
+                card: card.clone(),
+                is_searched: true,
+            },
+            ToUi::Added {
+                path: path.clone(),
+                card,
+            },
+            ToUi::Searched(2),
+            ToUi::Settings(Box::default()),
+            ToUi::Connected(vec!["TV".into()]),
             ToUi::Art {
                 id: id.clone(),
                 art,
@@ -179,7 +284,7 @@ mod tests {
             ToUi::Call,
             ToUi::Paused,
             ToUi::Press(Button::Left),
-            ToUi::Controller(true),
+            ToUi::Pads(vec![Pad::default()]),
             ToUi::Front(-5),
         ];
         for message in to_ui {
@@ -196,6 +301,15 @@ mod tests {
             FromUi::KeepWaiting,
             FromUi::ForceClose,
             FromUi::Exit,
+            FromUi::Set(Row::Language, 2),
+            FromUi::Auto("TV".into(), true),
+            FromUi::Show("steam-1".into(), false),
+            FromUi::SetUp,
+            FromUi::Search,
+            FromUi::Browse(None),
+            FromUi::Look(path.clone()),
+            FromUi::Add(path),
+            FromUi::Watch(true),
         ] {
             assert_eq!(from_line(&to_line(&message)), Some(message));
         }

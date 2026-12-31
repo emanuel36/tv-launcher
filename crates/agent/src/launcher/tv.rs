@@ -1,6 +1,6 @@
 //! The TV session in the main loop: opens and closes the interface with it.
 
-use std::path::PathBuf;
+use std::io;
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
@@ -10,8 +10,8 @@ use tv_core::settings::Settings;
 use tv_core::tv_session::{Action, Happened, Input, TvSession};
 
 use super::{Event, Launcher, Options, SETTINGS};
-use crate::files;
 use crate::foreground::{Asked, corner_of, fill_screen, foreground, is_full_screen, minimize};
+use crate::settings_file::SettingsFile;
 use crate::system;
 use crate::tv::{self, News, Order};
 
@@ -41,10 +41,10 @@ impl Awake {
 }
 
 pub(super) struct Tv {
-    orders: Sender<Order>,
+    pub orders: Sender<Order>,
     pub session: TvSession,
-    file: PathBuf,
-    settings: Settings,
+    file: SettingsFile,
+    pub settings: Settings,
     active: Vec<Display>,
     mouse: MouseAway,
     /// The mouse minimized the interface, so any button brings it back.
@@ -55,8 +55,8 @@ pub(super) struct Tv {
 
 impl Tv {
     pub fn start(options: &Options, sender: Sender<Event>) -> Self {
-        let file = options.data.join(SETTINGS);
-        let settings: Settings = files::load(&file);
+        let file = SettingsFile::new(options.data.join(SETTINGS));
+        let settings = file.read();
         // The thread tells of them later, and the interface may open before.
         let active = tv::visible(options.display.as_ref()).unwrap_or_default();
         let orders = tv::start(
@@ -86,24 +86,51 @@ impl Tv {
 
     /// Takes the displays that are in use, and remembers the new ones.
     fn meet(&mut self, active: Vec<Display>) {
-        self.settings = files::load(&self.file);
-        let mut has_new = false;
-        for display in &active {
-            has_new |= self.settings.meet(display);
-        }
-        if has_new {
-            // Otherwise, they are new again the next time.
-            let _ = files::save(&self.file, &self.settings);
-        }
-        self.session.delay = Duration::from_secs(self.settings.delay_seconds.into());
+        // If they cannot be saved, they are new again the next time.
+        let _ = self.change(|settings| {
+            for display in &active {
+                settings.meet(display);
+            }
+        });
         self.active = active;
     }
 
-    /// The first display where the launcher opens by itself.
-    pub fn chosen(&self) -> Option<&Display> {
-        let mut active = self.active.iter();
-        active.find(|display| self.settings.is_auto(&display.id))
+    /// Changes the settings. If they cannot be saved, the change is good until the program ends.
+    pub fn change(&mut self, change: impl Fn(&mut Settings)) -> io::Result<()> {
+        let result = self.file.change(&change);
+        let outcome = match result {
+            Ok(settings) => {
+                self.settings = settings;
+                Ok(())
+            }
+            Err(error) => {
+                change(&mut self.settings);
+                Err(error)
+            }
+        };
+        self.session.delay = Duration::from_secs(self.settings.delay_seconds.into());
+        outcome
     }
+
+    /// The ids of the displays that are in use.
+    pub fn connected(&self) -> Vec<String> {
+        self.active.iter().map(|it| it.id.clone()).collect()
+    }
+
+    /// The display of the launcher.
+    pub fn chosen(&self) -> Option<&Display> {
+        chosen(&self.active, &self.settings, self.session.display())
+    }
+}
+
+/// The display of the session, or the first one where the launcher opens by itself.
+fn chosen<'a>(
+    active: &'a [Display],
+    settings: &Settings,
+    session: Option<&str>,
+) -> Option<&'a Display> {
+    let of_session = active.iter().find(|it| Some(it.id.as_str()) == session);
+    of_session.or_else(|| active.iter().find(|it| settings.is_auto(&it.id)))
 }
 
 impl Launcher {
@@ -122,6 +149,7 @@ impl Launcher {
                 let has_chosen = self.tv.chosen().is_some();
                 let count = self.tv.active.len();
                 self.log(format!("{count} displays, with a chosen one: {has_chosen}"));
+                self.send_settings();
                 self.follow_tv(None);
                 self.fill_screen();
             }
@@ -246,6 +274,34 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_outlives_its_setting() {
+        let display = |id: &str| Display {
+            id: id.into(),
+            name: id.into(),
+            position: (0, 0),
+            is_virtual: false,
+        };
+        let active = [display("monitor"), display("tv"), display("other")];
+        let mut settings = Settings::default();
+        active.iter().for_each(|it| _ = settings.meet(it));
+        let id = |settings: &Settings, session| {
+            chosen(&active, settings, session).map(|it| it.id.as_str())
+        };
+        settings
+            .displays
+            .iter_mut()
+            .for_each(|it| it.auto = it.id == "other");
+        assert_eq!(id(&settings, None), Some("other"));
+        // The user turned it off on the TV that shows the launcher.
+        assert_eq!(id(&settings, Some("tv")), Some("tv"));
+        settings.displays.iter_mut().for_each(|it| it.auto = false);
+        assert_eq!(id(&settings, Some("tv")), Some("tv"));
+        assert_eq!(id(&settings, None), None);
+        // It is not connected any more.
+        assert_eq!(id(&settings, Some("gone")), None);
+    }
 
     #[test]
     fn keeps_the_screen_on_every_30_seconds() {

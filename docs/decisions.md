@@ -124,3 +124,18 @@ Proposed in the plan of phase 5, and accepted by the user on 2026-12-28:
 4. **What the user changes by hand wins** when the session is undone.
 5. **TV connected with a game open:** only the sound moves until the game ends.
 6. **After the mouse,** any button brings the launcher back, except over a program in full screen.
+
+## Other screens
+
+Decided while writing and building phase 6. The user asked for it to be done without stops, and has
+not reviewed these yet:
+
+1. **Streaming:** virtual displays are listed, off, so that the launcher can open by itself when the
+   PC is streamed. This replaces "Virtual displays are not listed". The user asked how it would
+   work with Punktfunk.
+2. **Store apps** are not listed, and controllers of PlayStation are not read without Steam.
+3. **First use:** Choose games also opens once on PCs that already used the launcher.
+4. **Slint:** "Made with Slint" shows at the end of the category System, as its license asks.
+5. **Battery:** four levels instead of a percentage, and no time left. Windows gives nothing else.
+6. **Covers without art:** the row shows the icon, and Choose games the icon and the name.
+7. **Best mode and HDR** act at once when turned on, and in the next session when turned off.

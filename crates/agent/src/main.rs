@@ -3,21 +3,23 @@ use std::path::{Path, PathBuf};
 
 use tv_agent::art::Library;
 use tv_agent::launcher::{self, Options};
+use tv_agent::settings_file::SettingsFile;
 use tv_agent::signals::{self, Signal};
 use tv_agent::store::Online;
 use tv_agent::{
-    displays, files, folder_games, prove_during_game, prove_return, prove_round_trip, prove_tv,
-    system,
+    displays, folder_games, programs, prove_during_game, prove_return, prove_round_trip,
+    prove_screens, prove_tv, system,
 };
 use tv_core::displays::{Display, Mode};
 use tv_core::settings::Settings;
 use tv_core::steam;
 
 const USAGE: &str = "\
-tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--only <id>] [--offline] \
-[--log <file>] [--pad <file>] [--background] [--display <file>] [--mode <width>x<height>@<hz>]
+tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--programs <folder>] \
+[--only <id>] [--offline] [--log <file>] [--pad <file>] [--background] \
+[--display <file>] [--mode <width>x<height>@<hz>]
 tv-agent --quit
-tv-agent list [--art]
+tv-agent list [--art] [--all]
 tv-agent displays [--auto <number> <on|off>] [--data <folder>]
 tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>
 tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash|timeout|resume> --runs <n> --log <file>
@@ -27,7 +29,8 @@ tv-agent prove-during-game --case real --game <id> --log <file>
 tv-agent prove-during-game --case big-picture --log <file>
 tv-agent prove-round-trip --case real --game steam-<id> --log <file>
 tv-agent prove-tv --case <off|connect|exit|blink|behind|leave|game|game-mode|game-first|crash|\
-mouse|awake> --runs <n> --log <file>";
+mouse|awake> --runs <n> --log <file>
+tv-agent prove-screens --case <settings|choose|search|add|first-use|hide> --runs <n> --log <file>";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -47,6 +50,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     if args.first().is_some_and(|command| command == "list") {
+        if args.iter().any(|arg| arg == "--all") {
+            // Their names are nobody else's business, and this output may be shared.
+            println!("{} programs", programs::found(None).len());
+        }
         list(args.iter().any(|arg| arg == "--art"));
         return Ok(());
     }
@@ -81,6 +88,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return launcher::run(Options {
             steam: folder("--steam").or_else(system::steam_folder),
             games: folder("--games").map_or_else(folder_games::roots, |games| vec![games]),
+            programs: folder("--programs"),
             only: value("--only").map(str::to_owned),
             pad: folder("--pad"),
             background: args.iter().any(|arg| arg == "--background"),
@@ -124,6 +132,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let case = prove_during_game::Case::parse(case).ok_or(USAGE)?;
         return prove_during_game::run(case, runs, log);
     }
+    if command == "prove-screens" {
+        let case = prove_screens::Case::parse(case).ok_or(USAGE)?;
+        return prove_screens::run(case, runs, log);
+    }
     if command == "prove-tv" {
         let case = prove_tv::Case::parse(case).ok_or(USAGE)?;
         return prove_tv::run(case, runs, log);
@@ -139,8 +151,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 /// Shows the displays that Windows knows, after turning the automatic start of one on or off.
 fn displays(data: &Path, change: Option<(usize, bool)>) -> Result<(), Box<dyn Error>> {
-    let file = data.join(launcher::SETTINGS);
-    let mut settings: Settings = files::load(&file);
+    let file = SettingsFile::new(data.join(launcher::SETTINGS));
     let active: Vec<Display> = displays::active()?
         .into_iter()
         .map(|screen| screen.display)
@@ -152,15 +163,27 @@ fn displays(data: &Path, change: Option<(usize, bool)>) -> Result<(), Box<dyn Er
             name,
             ..Display::default()
         });
-    for display in active.iter().cloned().chain(others) {
-        settings.meet(&display);
-    }
+    let others: Vec<Display> = active.iter().cloned().chain(others).collect();
+    let meet = |settings: &mut Settings| {
+        for display in &others {
+            settings.meet(display);
+        }
+    };
+    let mut settings = file.read();
+    meet(&mut settings);
     if let Some((number, on)) = change {
         let known = number.checked_sub(1);
-        let known = known.and_then(|index| settings.displays.get_mut(index));
-        known.ok_or("there is no display with this number")?.auto = on;
+        let known = known.and_then(|index| settings.displays.get(index));
+        let id = known
+            .ok_or("there is no display with this number")?
+            .id
+            .clone();
         std::fs::create_dir_all(data)?;
-        files::save(&file, &settings)?;
+        settings = file.change(|settings| {
+            meet(settings);
+            let known = settings.displays.iter_mut().find(|known| known.id == id);
+            known.into_iter().for_each(|known| known.auto = on);
+        })?;
     }
     for (index, known) in settings.displays.iter().enumerate() {
         let is_active = active.iter().any(|display| display.id == known.id);

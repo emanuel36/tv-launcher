@@ -40,16 +40,14 @@ impl Played {
         files::save(&self.file, &self.entries)
     }
 
-    /// Completes the games with what was measured. Steam counts its own hours.
-    pub fn apply(&self, games: &mut [Game]) {
-        for game in games {
-            let Some(entry) = self.entries.get(&game.id) else {
-                continue;
-            };
-            game.last_played = game.last_played.max(Some(entry.last));
-            if matches!(game.launch, Launch::Program(_)) {
-                game.minutes = u32::try_from(entry.seconds / 60).ok();
-            }
+    /// Completes a game with what was measured. Steam counts its own hours.
+    pub fn apply(&self, game: &mut Game) {
+        let Some(entry) = self.entries.get(&game.id) else {
+            return;
+        };
+        game.last_played = game.last_played.max(Some(entry.last));
+        if matches!(game.launch, Launch::Program(_)) {
+            game.minutes = u32::try_from(entry.seconds / 60).ok();
         }
     }
 }
@@ -80,18 +78,15 @@ mod tests {
         let broken = Played::load(&file);
         std::fs::remove_file(file.with_extension("broken")).unwrap();
 
-        let mut games = [game(Launch::Program("g.exe".into()), None)];
-        played.apply(&mut games);
-        assert_eq!(
-            (games[0].minutes, games[0].last_played),
-            (Some(2), Some(200))
-        );
+        let mut own = game(Launch::Program("g.exe".into()), None);
+        played.apply(&mut own);
+        assert_eq!((own.minutes, own.last_played), (Some(2), Some(200)));
 
-        let mut games = [game(Launch::Steam(1), Some(300))];
-        played.apply(&mut games);
-        assert_eq!((games[0].minutes, games[0].last_played), (None, Some(300)));
+        let mut steam = game(Launch::Steam(1), Some(300));
+        played.apply(&mut steam);
+        assert_eq!((steam.minutes, steam.last_played), (None, Some(300)));
 
-        broken.apply(&mut games);
-        assert_eq!(games[0].last_played, Some(300));
+        broken.apply(&mut steam);
+        assert_eq!(steam.last_played, Some(300));
     }
 }

@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 
+use tv_core::battery::Battery;
 use tv_core::pad_input::Sample;
 
 use crate::xinput::XInput;
@@ -10,19 +11,26 @@ use crate::xinput::XInput;
 pub trait PadSource {
     /// The state of a controller, or `None` if that slot (0 to 3) has none.
     fn sample(&self, slot: u32) -> Option<Sample>;
+
+    fn battery(&self, slot: u32) -> Battery;
 }
 
 impl PadSource for XInput {
     fn sample(&self, slot: u32) -> Option<Sample> {
         XInput::sample(self, slot)
     }
+
+    fn battery(&self, slot: u32) -> Battery {
+        XInput::battery(self, slot)
+    }
 }
 
 /// A controller that only the launcher sees, for the proofs. A file has its buttons, with the bits
-/// of XInput in four hexadecimal digits.
+/// of XInput in four hexadecimal digits, and then the level of its battery, if any.
 pub struct PadFile {
     path: PathBuf,
     last: Cell<u16>,
+    battery: Cell<Battery>,
 }
 
 impl PadFile {
@@ -30,6 +38,7 @@ impl PadFile {
         Self {
             path,
             last: Cell::new(0),
+            battery: Cell::default(),
         }
     }
 }
@@ -37,18 +46,23 @@ impl PadFile {
 impl PadSource for PadFile {
     fn sample(&self, slot: u32) -> Option<Sample> {
         let text = std::fs::read_to_string(&self.path).unwrap_or_default();
-        let digits = text.trim();
+        let (digits, battery) = text.trim().split_once(" ").unwrap_or((text.trim(), ""));
         // It may be read while it is being written.
         if digits.len() == 4
             && let Ok(buttons) = u16::from_str_radix(digits, 16)
         {
             self.last.set(buttons);
+            let level = battery.parse().map(Battery::Level);
+            self.battery.set(level.unwrap_or_default());
         }
         (slot == 0).then(|| Sample {
             buttons: self.last.get(),
-            x: 0,
-            y: 0,
+            ..Sample::default()
         })
+    }
+
+    fn battery(&self, _: u32) -> Battery {
+        self.battery.get()
     }
 }
 
@@ -70,8 +84,9 @@ mod tests {
             std::fs::write(&path, broken).unwrap();
             assert_eq!(buttons(), GUIDE);
         }
-        std::fs::write(&path, "0000").unwrap();
+        std::fs::write(&path, "0000 2").unwrap();
         assert_eq!(buttons(), 0);
+        assert_eq!(pad.battery(0), Battery::Level(2));
         std::fs::remove_file(&path).unwrap();
         assert_eq!(buttons(), 0);
         assert!(pad.sample(1).is_none());

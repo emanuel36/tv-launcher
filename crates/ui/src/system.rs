@@ -1,6 +1,7 @@
 //! Small questions to Windows.
 
 use std::ffi::c_void;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tv_core::texts::Language;
@@ -8,6 +9,7 @@ use windows::Win32::Foundation::{FILETIME, HWND, SYSTEMTIME};
 use windows::Win32::Globalization::{
     GetTimeFormatEx, GetUserPreferredUILanguages, MUI_LANGUAGE_NAME, TIME_NOSECONDS,
 };
+use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows::Win32::System::Time::{
     FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
 };
@@ -85,6 +87,41 @@ pub fn language() -> Language {
     Language::from_locale(&String::from_utf16_lossy(first))
 }
 
+/// A short sound for a press.
+pub fn tick() {
+    static SOUND: OnceLock<Vec<u8>> = OnceLock::new();
+    let sound = SOUND.get_or_init(|| tone(520.0, 0.06, 0.05));
+    let sound = PCWSTR(sound.as_ptr().cast());
+    // Without a device to play it, there is nothing to do.
+    let _ = unsafe { PlaySoundW(sound, None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
+}
+
+/// A WAV file with a tone that fades out. `volume` goes up to 1.
+fn tone(hz: f32, seconds: f32, volume: f32) -> Vec<u8> {
+    const RATE: u32 = 48_000;
+    let count = (RATE as f32 * seconds) as u32;
+    let bytes = count * 2;
+    let mut file = Vec::with_capacity(bytes as usize + 44);
+    file.extend(b"RIFF");
+    file.extend((36 + bytes).to_le_bytes());
+    file.extend(b"WAVEfmt ");
+    // PCM, one channel of 16 bits.
+    file.extend(16u32.to_le_bytes());
+    file.extend([1u16, 1].map(u16::to_le_bytes).as_flattened());
+    file.extend([RATE, RATE * 2].map(u32::to_le_bytes).as_flattened());
+    file.extend([2u16, 16].map(u16::to_le_bytes).as_flattened());
+    file.extend(b"data");
+    file.extend(bytes.to_le_bytes());
+    for index in 0..count {
+        let time = index as f32 / RATE as f32;
+        // Down to a five hundredth at the end.
+        let fade = (1.0f32 / 500.0).powf(time / seconds);
+        let wave = (time * hz * std::f32::consts::TAU).sin();
+        file.extend(((wave * fade * volume * 32_767.0) as i16).to_le_bytes());
+    }
+    file
+}
+
 /// Puts another window in front. Windows only allows it while the interface is in front.
 pub fn give_front(window: isize) {
     let window = HWND(window as *mut c_void);
@@ -106,6 +143,21 @@ mod tests {
         let now = unix_now();
         assert_eq!(days_since(now), 0);
         assert_eq!(days_since(now - 24 * 60 * 60), 1);
+    }
+
+    #[test]
+    fn the_sound_is_a_whole_file_that_fades() {
+        let file = tone(520.0, 0.06, 0.05);
+        let number = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
+        assert_eq!(number(4) as usize, file.len() - 8);
+        assert_eq!(number(40) as usize, file.len() - 44);
+        let samples = file[44..].as_chunks::<2>().0;
+        let loudest = |part: &[[u8; 2]]| {
+            let samples = part.iter().map(|it| i16::from_le_bytes(*it).unsigned_abs());
+            samples.max().unwrap()
+        };
+        assert!(loudest(&samples[..200]) > 1000);
+        assert!(loudest(&samples[samples.len() - 200..]) < 20);
     }
 
     #[test]

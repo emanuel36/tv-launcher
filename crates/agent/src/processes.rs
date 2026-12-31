@@ -31,8 +31,8 @@ pub fn real_path(folder: &Path) -> PathBuf {
     }
 }
 
-/// Whether `exe` is somewhere inside `folder`. Ignores case and compares whole names, so
-/// `Foo 2` is not inside `Foo`.
+/// Whether `exe` is somewhere inside `folder`, or is `folder` itself, for a game that is a program
+/// alone. Ignores case and compares whole names, so `Foo 2` is not inside `Foo`.
 pub fn is_inside(folder: &Path, exe: &Path) -> bool {
     let mut parts = exe.components();
     let same = |a: std::path::Component, b: std::path::Component| {
@@ -43,7 +43,6 @@ pub fn is_inside(folder: &Path, exe: &Path) -> bool {
         && folder
             .components()
             .all(|part| parts.next().is_some_and(|other| same(part, other)))
-        && parts.next().is_some()
 }
 
 /// Ids of the processes whose program is inside `folder`. Processes that Windows does not let us

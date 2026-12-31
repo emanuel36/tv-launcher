@@ -1,24 +1,26 @@
 //! Joins the screens, the images and the window.
 
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use slint::wgpu_30::wgpu;
-use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Image, SharedString, Timer, TimerMode};
 use tv_core::carousel::layout;
 use tv_core::game::{Button, FromUi, Status, ToUi};
 use tv_core::navigation::Navigation;
-use tv_core::texts::{Language, Text, played, text};
+use tv_core::texts::{Language, played, text};
 use tv_core::transition::{Curve, Transition};
-use tv_ui::images::{Opened, Request};
+use tv_ui::images::{Face, Opened, Request};
 use tv_ui::renderer::{CarouselRenderer, needs_renderer};
 use tv_ui::screen::{Screens, View};
 use tv_ui::system;
 
+use self::draw::{Grid, Scroll};
 use crate::bench::Bench;
 use crate::{MainWindow, Screen};
+
+mod draw;
 
 /// Time without a press before the hints show.
 const REST: Duration = Duration::from_secs(3);
@@ -32,6 +34,10 @@ struct Motion {
     hints: Transition,
     /// The art of the game that opens.
     art: Transition,
+    /// The grid, the size of its focus and its first row.
+    choose: Transition,
+    grown: Transition,
+    top_row: Transition,
 }
 
 impl Motion {
@@ -43,6 +49,9 @@ impl Motion {
             home: fade(1.0, 300),
             hints: fade(0.0, 400),
             art: Transition::new(0.0, Duration::from_millis(700), Curve::Smooth),
+            choose: fade(0.0, 300),
+            grown: Transition::new(1.0, Duration::from_millis(360), Curve::Smooth),
+            top_row: Transition::new(0.0, Duration::from_millis(360), Curve::Smooth),
         }
     }
 
@@ -53,22 +62,45 @@ impl Motion {
         window.set_home_presence(self.home.at(now));
         window.set_hints_presence(self.hints.at(now));
         window.set_art_grown(self.art.at(now));
+        window.set_choose_presence(self.choose.at(now));
+        window.set_cover_grown(self.grown.at(now));
+        window.set_top_row(self.top_row.at(now));
     }
 
     fn is_moving(&self, now: Duration) -> bool {
-        [&self.background, &self.home, &self.hints, &self.art]
-            .into_iter()
-            .chain(&self.tone)
-            .any(|value| value.is_moving(now))
+        let single = [
+            &self.background,
+            &self.home,
+            &self.hints,
+            &self.art,
+            &self.choose,
+            &self.grown,
+            &self.top_row,
+        ];
+        let mut all = single.into_iter().chain(&self.tone);
+        all.any(|value| value.is_moving(now))
+    }
+
+    /// Ends every movement at once, for who does not want animations.
+    fn settle(&mut self) {
+        let single = [
+            &mut self.background,
+            &mut self.home,
+            &mut self.hints,
+            &mut self.art,
+            &mut self.choose,
+            &mut self.grown,
+            &mut self.top_row,
+        ];
+        let all = single.into_iter().chain(&mut self.tone);
+        all.for_each(Transition::settle);
     }
 }
 
-/// What a cover is made from.
-type Cover = (Option<PathBuf>, [u8; 3]);
-
 pub struct App {
     window: slint::Weak<MainWindow>,
-    language: Language,
+    /// That of Windows, for when the user did not choose another.
+    system_language: Language,
     start: Instant,
     screens: Screens,
     navigation: Navigation,
@@ -79,10 +111,15 @@ pub struct App {
     /// The last position of the row that was drawn, or `None` if something changed since.
     drawn: Option<f32>,
     /// What the renderer has or will have for each game.
-    covers: Vec<Option<Cover>>,
+    covers: Vec<Option<Face>>,
     /// The game whose large images were asked for, and the number of that request.
     selected: Option<(String, Option<PathBuf>, Option<PathBuf>)>,
     ticket: u64,
+    /// The large picture of the other screens, with the number of its request.
+    picture: Option<Face>,
+    picture_ticket: u64,
+    grid: Grid,
+    scroll: Scroll,
     motion: Motion,
     /// No button was pressed for a while.
     resting: bool,
@@ -99,7 +136,7 @@ impl App {
     ) -> Self {
         Self {
             window,
-            language,
+            system_language: language,
             start: Instant::now(),
             screens: Screens::new(),
             navigation: Navigation::new(0),
@@ -110,6 +147,10 @@ impl App {
             covers: Vec::new(),
             selected: None,
             ticket: 0,
+            picture: None,
+            picture_ticket: 0,
+            grid: Grid::new(),
+            scroll: Scroll::default(),
             motion: Motion::new(),
             resting: false,
             rest: Timer::default(),
@@ -117,56 +158,71 @@ impl App {
         }
     }
 
+    fn language(&self) -> Language {
+        let chosen = self.screens.settings().language;
+        chosen.unwrap_or(self.system_language)
+    }
+
+    /// Adds to an answer that the card of the controllers opened or closed.
+    fn answers(&self, answer: Option<FromUi>, before: bool) -> Vec<FromUi> {
+        let now = self.shows_pads();
+        let watch = (now != before).then_some(FromUi::Watch(now));
+        answer.into_iter().chain(watch).collect()
+    }
+
+    fn shows_pads(&self) -> bool {
+        self.screens.view() == View::Pads
+    }
+
     /// Acts on a button and returns what to tell the agent.
-    pub fn press(&mut self, button: Button) -> Option<FromUi> {
-        let answer = self.screens.press(button);
-        let selected = self.screens.selected();
-        if selected != self.navigation.selected() {
-            match button {
-                Button::Left => self.navigation.press(self.start.elapsed(), -1),
-                Button::Right => self.navigation.press(self.start.elapsed(), 1),
-                _ => self.jump(),
-            }
+    pub fn press(&mut self, button: Button) -> Vec<FromUi> {
+        if self.screens.settings().sounds {
+            system::tick();
         }
+        let shows_pads = self.shows_pads();
+        let answer = self.change(|screens| screens.press(button), Some(button));
         self.wait_for_rest();
         self.show();
-        answer
+        self.answers(answer, shows_pads)
     }
 
     /// The Xbox button, or Menu and View. Returns what to tell the agent.
-    pub fn call(&mut self) -> Option<FromUi> {
-        let answer = self.screens.call();
-        if self.navigation.selected() != self.screens.selected() {
-            self.jump();
-        }
+    pub fn call(&mut self) -> Vec<FromUi> {
+        let shows_pads = self.shows_pads();
+        let answer = self.change(Screens::call, None);
         self.wait_for_rest();
         self.show();
-        answer
+        self.answers(answer, shows_pads)
     }
 
-    /// Takes a message of the agent about the games or the controller.
-    pub fn receive(&mut self, message: ToUi) {
+    /// Takes a message of the agent about what is on the screens, and returns what to tell it.
+    pub fn receive(&mut self, message: ToUi) -> Vec<FromUi> {
+        let shows_pads = self.shows_pads();
         match &message {
-            ToUi::Controller(connected) => {
-                if let Some(window) = self.window.upgrade() {
-                    window.set_controller(*connected);
-                }
-                return;
-            }
             // The files may be new even if their names are the same.
             ToUi::Art { id, .. } => {
                 if let Some(index) = self.index(id) {
                     self.covers[index] = None;
                 }
                 self.selected.take_if(|(selected, ..)| selected == id);
+                self.grid.forget(id);
+                self.picture = None;
             }
             ToUi::Ended(_) => self.wait_for_rest(),
             // The first games: whoever just arrived needs the hints the most.
             ToUi::Games(_) if !self.resting && !self.rest.running() => self.wait_for_rest(),
             _ => {}
         }
+        let answer = self.change(|screens| screens.receive(message), None);
+        self.show();
+        self.answers(answer, shows_pads)
+    }
+
+    /// Changes the screens, and keeps the row and its covers in step with the games. Only the
+    /// button of a direction moves the row little by little.
+    fn change<T>(&mut self, act: impl FnOnce(&mut Screens) -> T, button: Option<Button>) -> T {
         let old: Vec<String> = self.ids();
-        self.screens.receive(message);
+        let answer = act(&mut self.screens);
         let new = self.ids();
         if old != new {
             let from: Vec<Option<usize>> = new
@@ -180,9 +236,13 @@ impl App {
             }
             self.jump();
         } else if self.navigation.selected() != self.screens.selected() {
-            self.jump();
+            match button {
+                Some(Button::Left) => self.navigation.press(self.start.elapsed(), -1),
+                Some(Button::Right) => self.navigation.press(self.start.elapsed(), 1),
+                _ => self.jump(),
+            }
         }
-        self.show();
+        answer
     }
 
     /// Takes an image that was asked for, unless something newer was asked for since.
@@ -191,15 +251,26 @@ impl App {
             return;
         };
         match image {
-            Opened::Cover { id, file, image } => {
+            Opened::Cover { id, face, image } => {
                 let Some(index) = self.index(&id) else { return };
-                if let (Some((Some(wanted), color)), Some(renderer)) =
-                    (&self.covers[index], &mut self.renderer)
-                    && *wanted == file
+                if let (Some(wanted), Some(renderer)) = (&self.covers[index], &mut self.renderer)
+                    && *wanted == face
                 {
-                    renderer.set_cover(index, *color, image.as_ref());
+                    renderer.set_cover(index, face.color, image.as_ref());
                     self.redraw();
                 }
+            }
+            Opened::Thumb {
+                id,
+                face,
+                image,
+                faded,
+            } => {
+                self.grid.take(&id, &face, [image, faded]);
+                window.window().request_redraw();
+            }
+            Opened::Picture { ticket, image } if ticket == self.picture_ticket => {
+                window.set_picture(Image::from_rgba8(image));
             }
             Opened::Background { ticket, image } if ticket == self.ticket => {
                 let image = image.map(Image::from_rgb8).unwrap_or_default();
@@ -216,7 +287,7 @@ impl App {
             Opened::Full { ticket, image } if ticket == self.ticket => {
                 window.set_art(image.map(Image::from_rgb8).unwrap_or_default());
             }
-            Opened::Background { .. } | Opened::Full { .. } => {}
+            Opened::Background { .. } | Opened::Full { .. } | Opened::Picture { .. } => {}
         }
     }
 
@@ -242,6 +313,9 @@ impl App {
             self.drawn = None;
             self.covers.fill(None);
             self.ask_for_covers();
+            // The other pictures have the size of the screen too.
+            self.grid.forget_all();
+            self.picture = None;
         }
         if let Some(bench) = &mut self.bench {
             bench.before_frame();
@@ -329,21 +403,21 @@ impl App {
         };
         let mut changed = false;
         for (index, game) in self.screens.games().iter().enumerate() {
-            let cover = (game.art.cover.clone(), game.art.color);
-            if self.covers[index].as_ref() == Some(&cover) {
+            let face = Face::of(game);
+            if self.covers[index].as_ref() == Some(&face) {
                 continue;
             }
-            match cover.0.clone() {
-                Some(file) => {
-                    let id = game.id.clone();
-                    let _ = self.images.send(Request::Cover { id, file });
-                }
-                None => {
-                    renderer.set_cover(index, cover.1, None);
-                    changed = true;
-                }
+            if face.cover.is_none() {
+                renderer.set_cover(index, face.color, None);
+                changed = true;
             }
-            self.covers[index] = Some(cover);
+            if face.has_files() {
+                let _ = self.images.send(Request::Cover {
+                    id: game.id.clone(),
+                    face: face.clone(),
+                });
+            }
+            self.covers[index] = Some(face);
         }
         if changed {
             self.redraw();
@@ -385,37 +459,14 @@ impl App {
         self.ask_for_covers();
         self.ask_for_selected(&window);
         self.show_game();
-        let say = |what: &Text| SharedString::from(text(self.language, what));
-        let screen = match self.screens.view() {
-            View::Home => Screen::Home,
-            View::Opening(_) => {
-                window.set_opening_note(SharedString::default());
-                Screen::Opening
-            }
-            View::Closing(_) => {
-                window.set_opening_note(say(&Text::ClosingGame));
-                self.motion.art.jump(1.0);
-                Screen::Opening
-            }
-            View::Menu {
-                title,
-                body,
-                options,
-                focused,
-            } => {
-                window.set_menu_title(say(&title));
-                window.set_menu_body(body.as_ref().map(say).unwrap_or_default());
-                let options: Vec<SharedString> = options.iter().map(say).collect();
-                window.set_menu_options(ModelRc::from(Rc::new(VecModel::from(options))));
-                window.set_menu_focused(focused as i32);
-                Screen::Menu
-            }
-        };
+        let screen = self.draw(&window);
         let now = self.start.elapsed();
         let game = self.screens.games().get(self.screens.selected());
         let hints = screen == Screen::Home && self.resting && game.is_some();
         let on = |is_on: bool| f32::from(u8::from(is_on));
-        self.motion.home.go(now, on(screen != Screen::Menu));
+        let shows_games = matches!(screen, Screen::Home | Screen::Opening | Screen::Pads);
+        self.motion.home.go(now, on(shows_games));
+        self.motion.choose.go(now, on(screen == Screen::Choose));
         self.motion.hints.go(now, on(hints));
         if screen == Screen::Opening {
             self.motion.art.go(now, 1.0);
@@ -426,14 +477,16 @@ impl App {
         for (channel, value) in self.motion.tone.iter_mut().zip(color) {
             channel.go(now, f32::from(value));
         }
+        if self.screens.settings().reduced {
+            self.motion.settle();
+            self.navigation.settle();
+        }
         window.window().request_redraw();
         window.set_screen(screen);
         window.set_busy(matches!(
             self.screens.status(),
             Status::Opening(_) | Status::Closing(_)
         ));
-        window.set_hint_play(say(&self.screens.hint()));
-        window.set_hint_exit(say(&Text::PowerOrExit));
     }
 
     /// Shows the name of the selected game and the line under it.
@@ -447,13 +500,53 @@ impl App {
             return;
         };
         let note = match self.screens.note() {
-            Some(note) => text(self.language, &note),
+            Some(note) => text(self.language(), &note),
             None => {
                 let days = game.last_played.map(system::days_since);
-                played(self.language, game.minutes, days)
+                played(self.language(), game.minutes, days)
             }
         };
         window.set_name(game.name.as_str().into());
         window.set_note(note.into());
+    }
+}
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use tv_core::game::{Art, Card};
+    use tv_core::settings::Settings;
+
+    use super::*;
+
+    fn card(id: usize) -> Card {
+        Card {
+            id: id.to_string(),
+            name: id.to_string(),
+            minutes: None,
+            last_played: None,
+            from_steam: true,
+            icon: None,
+            art: Art::default(),
+        }
+    }
+
+    /// The row moves by itself, so it must always be on the game with the name.
+    #[test]
+    fn the_row_follows_a_game_that_is_hidden() {
+        use Button::{A, Left, Right, X};
+        let window = slint::Weak::default();
+        let mut app = App::new(window, Language::English, None, channel().0);
+        app.receive(ToUi::Settings(Box::new(Settings {
+            sounds: false,
+            ..Settings::default()
+        })));
+        app.receive(ToUi::Games((0..5).map(card).collect()));
+        for button in [X, A, Left, Left, Right, Right, Right] {
+            app.press(button);
+            assert_eq!(app.navigation.selected(), app.screens.selected());
+            assert_eq!(app.covers.len(), app.games());
+        }
+        assert_eq!(app.games(), 4);
     }
 }

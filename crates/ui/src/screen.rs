@@ -1,9 +1,29 @@
 //! What each screen shows and what each button does on it.
 
+mod add;
+mod choose;
+mod menus;
+mod settings;
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+
+use tv_core::battery::Pad;
 use tv_core::carousel::LOOP_FROM;
-use tv_core::game::Button::{self, A, B, Down, Left, Right, Up};
-use tv_core::game::{Card, FromUi, Status, Stuck, ToUi};
+use tv_core::game::Button::{self, A, B, Left, Right, View as ViewButton, X};
+use tv_core::game::{Card, Found, FromUi, Status, Stuck, ToUi};
+use tv_core::labels::Label;
+use tv_core::rows::Row;
+use tv_core::settings::Settings;
 use tv_core::texts::Text;
+
+use self::add::Browse;
+pub use self::add::{Item, Seen};
+use self::choose::Grid;
+pub use self::choose::{COLUMNS, Tally};
+use self::menus::Menu;
+pub use self::settings::{Line, Value};
 
 /// What is on the screen. Games are given by their index.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +37,31 @@ pub enum View {
         options: Vec<Text>,
         focused: usize,
     },
+    /// The settings, or the displays, which have a title.
+    Settings {
+        category: Label,
+        title: Option<Label>,
+        lines: Vec<Line>,
+        focused: usize,
+    },
+    /// The grid. `listed` are indexes of what was found, and `focused` is one of `listed`.
+    Choose {
+        tab: usize,
+        listed: Vec<usize>,
+        focused: usize,
+        tally: Tally,
+    },
+    Searching,
+    /// The folders of the PC.
+    Add {
+        path: Option<PathBuf>,
+        items: Vec<Item>,
+        focused: usize,
+        recognized: Option<Seen>,
+    },
+    Added(Box<Seen>),
+    /// The card with what is known of each controller.
+    Pads,
 }
 
 /// Where the user is.
@@ -32,20 +77,17 @@ enum Place {
         menu: Menu,
         focused: usize,
     },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Menu {
-    Power,
-    StillOpening,
-    TimedOut,
-    /// The user came back from the running game.
-    Paused,
-    ConfirmClose,
-    /// Another game was asked for while one runs.
-    OtherRuns,
-    /// The game did not close, for this reason.
-    NotClosed(Stuck),
+    Settings {
+        row: usize,
+    },
+    Displays {
+        focused: usize,
+    },
+    Choose(Grid),
+    Searching,
+    Add,
+    Added,
+    Pads,
 }
 
 /// The games, what happens to them and where the user is.
@@ -56,6 +98,21 @@ pub struct Screens {
     selected: usize,
     status: Status,
     place: Place,
+    /// The focus of the menu that is there while no game is shown.
+    empty: usize,
+    settings: Settings,
+    /// Whether the settings are those of the agent already.
+    has_settings: bool,
+    /// The ids of the displays that are connected.
+    connected: Vec<String>,
+    /// Everything that can be shown. `None` until the agent sends it.
+    found: Option<Vec<Found>>,
+    tally: Option<Tally>,
+    /// The grid was opened by the first use, and the user went on from it.
+    from_first: bool,
+    browse: Browse,
+    added: Option<Seen>,
+    pads: Vec<Pad>,
 }
 
 impl Screens {
@@ -76,8 +133,17 @@ impl Screens {
         &self.status
     }
 
-    /// Takes news from the agent. Those that are not about the games change nothing here.
-    pub fn receive(&mut self, message: ToUi) {
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn pads(&self) -> &[Pad] {
+        &self.pads
+    }
+
+    /// Takes news from the agent, and returns what to ask it because of them. Those that are not
+    /// about the screens change nothing here.
+    pub fn receive(&mut self, message: ToUi) -> Option<FromUi> {
         match message {
             ToUi::Games(games) => {
                 let id = self.game().map(|game| game.id.clone());
@@ -87,7 +153,16 @@ impl Screens {
             }
             ToUi::Art { id, art } => {
                 let games = self.games.iter_mut().flatten();
+                let found = self.found.iter_mut().flatten().map(|found| &mut found.card);
+                let seen = self.browse.seen_mut().into_iter().chain(&mut self.added);
+                let seen = seen.filter(|seen| seen.card.id == id).map(|seen| {
+                    // The agent only sends them after looking for them.
+                    seen.is_searched = true;
+                    &mut seen.card
+                });
                 games
+                    .chain(found)
+                    .chain(seen)
                     .filter(|game| game.id == id)
                     .for_each(|game| game.art = art.clone());
             }
@@ -102,8 +177,32 @@ impl Screens {
                     self.open_menu(Menu::Paused);
                 }
             }
-            ToUi::Press(_) | ToUi::Controller(_) | ToUi::Front(_) | ToUi::Call => {}
+            ToUi::Pads(pads) => self.pads = pads,
+            ToUi::Settings(settings) => {
+                (self.settings, self.has_settings) = (*settings, true);
+                self.start_first_use();
+            }
+            ToUi::Connected(ids) => self.connected = ids,
+            ToUi::Found(found) => {
+                self.take_found(found);
+                self.start_first_use();
+            }
+            ToUi::Searched(count) => {
+                if self.place == Place::Searching {
+                    self.show_grid(None);
+                    self.tally = Some(Tally::New(count));
+                }
+            }
+            ToUi::Folder { path, entries } => return self.take_folder(path, entries),
+            ToUi::Recognized {
+                path,
+                card,
+                is_searched,
+            } => self.take_recognized(path, Seen { card, is_searched }),
+            ToUi::Added { path, card } => self.take_added(path, card),
+            ToUi::Press(_) | ToUi::Front(_) | ToUi::Call => {}
         }
+        None
     }
 
     /// The Xbox button, or Menu and View, with the launcher in front.
@@ -120,10 +219,13 @@ impl Screens {
                 menu: Menu::Paused | Menu::NotClosed(_),
                 ..
             } => self.see_the_game(),
-            Place::Menu { .. } => {
-                if !matches!(self.status, Status::Opening(_)) {
-                    self.place = Place::Home;
-                }
+            Place::Menu { .. } if matches!(self.status, Status::Opening(_)) => None,
+            Place::Choose(Grid { is_first: true, .. }) => self.finish_first_use(),
+            Place::Searching | Place::Add | Place::Added if self.from_first => {
+                self.finish_first_use()
+            }
+            _ => {
+                self.place = Place::Home;
                 None
             }
         }
@@ -131,81 +233,81 @@ impl Screens {
 
     /// Acts on a button and returns what the agent must do, if anything.
     pub fn press(&mut self, button: Button) -> Option<FromUi> {
-        match self.place {
-            Place::Home if self.no_games() => (button == A).then_some(FromUi::Exit),
-            Place::Home => self.press_home(button),
+        match self.place() {
+            Place::Home => return self.press_home(button),
             Place::Opening => match (button, &self.status) {
-                (A, Status::Running(id)) => Some(FromUi::Play(id.clone())),
-                (B, _) => {
-                    self.place = Place::Home;
-                    None
-                }
-                _ => None,
+                (A, Status::Running(id)) => return Some(FromUi::Play(id.clone())),
+                (B, _) => self.place = Place::Home,
+                _ => {}
             },
-            Place::Closing => None,
+            Place::Closing => {}
             Place::Menu { menu, focused } => {
-                let options = self.options(menu);
-                let focused = match button {
-                    Up => focused.saturating_sub(1),
-                    Down => (focused + 1).min(options.len() - 1),
-                    A => return self.choose(menu, &options[focused]),
-                    B => return self.leave(menu),
-                    Left | Right => focused,
-                };
-                self.place = Place::Menu { menu, focused };
-                None
+                let answer = self.press_menu(menu, focused, button);
+                if let Place::Menu {
+                    menu: Menu::Empty,
+                    focused,
+                } = self.place
+                {
+                    (self.place, self.empty) = (Place::Home, focused);
+                }
+                return answer;
+            }
+            Place::Settings { row } => return self.press_settings(row, button),
+            Place::Displays { focused } => return self.press_displays(focused, button),
+            Place::Choose(grid) => return self.press_choose(grid, button),
+            Place::Searching => {
+                if button == B {
+                    self.show_grid(None);
+                }
+            }
+            Place::Add => return self.press_add(button),
+            Place::Added => return self.press_added(button),
+            Place::Pads => {
+                if matches!(button, A | B | ViewButton) {
+                    self.place = Place::Home;
+                }
             }
         }
+        None
     }
 
     pub fn view(&self) -> View {
-        match self.place {
-            Place::Home if self.no_games() => View::Menu {
-                title: Text::NoGames,
-                body: None,
-                options: vec![Text::ExitLauncher],
-                focused: 0,
-            },
+        match self.place() {
             Place::Home => View::Home,
             Place::Opening => self.current().map_or(View::Home, View::Opening),
             Place::Closing => self.current().map_or(View::Home, View::Closing),
-            Place::Menu { menu, focused } => {
-                let current = self.current().map(|index| &self.games()[index]);
-                let name = current.map(|game| game.name.clone()).unwrap_or_default();
-                let (title, body) = match menu {
-                    Menu::Power => (Text::WhatToDo, None),
-                    Menu::StillOpening => (Text::StillOpening(name), Some(Text::WaitForIt)),
-                    Menu::Paused => (Text::IsOpen(name), None),
-                    Menu::ConfirmClose => (Text::CloseQuestion(name), Some(Text::MayLoseProgress)),
-                    Menu::NotClosed(Stuck::Frozen) => {
-                        (Text::NotResponding(name), Some(Text::ForcingDoesNotSave))
-                    }
-                    Menu::NotClosed(Stuck::StillOpen) => {
-                        (Text::StillOpen(name), Some(Text::MayBeAsking))
-                    }
-                    Menu::NotClosed(Stuck::Denied) => (Text::CannotClose(name), None),
-                    Menu::OtherRuns => {
-                        let other = self
-                            .game()
-                            .map(|game| game.name.clone())
-                            .unwrap_or_default();
-                        (Text::StillOpen(name), Some(Text::CloseBefore(other)))
-                    }
-                    Menu::TimedOut => {
-                        let from_steam = current.is_some_and(|game| game.from_steam);
-                        (
-                            Text::DidNotOpen(name),
-                            from_steam.then_some(Text::SteamMayAsk),
-                        )
-                    }
-                };
-                View::Menu {
-                    title,
-                    body,
-                    options: self.options(menu),
-                    focused,
-                }
-            }
+            Place::Menu { menu, focused } => self.view_menu(menu, focused),
+            Place::Settings { row } => self.view_settings(row),
+            Place::Displays { focused } => self.view_displays(focused),
+            Place::Choose(grid) => self.view_choose(grid),
+            Place::Searching => View::Searching,
+            Place::Add => self.view_add(),
+            Place::Added => match &self.added {
+                Some(seen) => View::Added(Box::new(seen.clone())),
+                None => View::Home,
+            },
+            Place::Pads => View::Pads,
+        }
+    }
+
+    /// Where the user is. Without games, a menu takes the place of the main screen.
+    fn place(&self) -> Place {
+        let no_games = self.games.as_ref().is_some_and(Vec::is_empty);
+        match self.place {
+            Place::Home if no_games => Place::Menu {
+                menu: Menu::Empty,
+                focused: self.empty,
+            },
+            place => place,
+        }
+    }
+
+    /// Opens the grid by itself, once, when there is something to choose.
+    fn start_first_use(&mut self) {
+        let is_new = self.has_settings && !self.settings.is_set_up && !self.found().is_empty();
+        if is_new && self.place == Place::Home && self.status == Status::Idle {
+            self.from_first = true;
+            self.show_grid(None);
         }
     }
 
@@ -234,10 +336,6 @@ impl Screens {
 
     fn game(&self) -> Option<&Card> {
         self.games().get(self.selected)
-    }
-
-    fn no_games(&self) -> bool {
-        self.games.as_ref().is_some_and(Vec::is_empty)
     }
 
     /// Index of the game of the moment.
@@ -287,6 +385,7 @@ impl Screens {
                         was_running && !matches!(menu, Some(Menu::TimedOut | Menu::NotClosed(_)))
                     }
                     Place::Home | Place::Closing => false,
+                    _ => was_running,
                 };
                 if !stays {
                     self.place = Place::Home;
@@ -301,7 +400,12 @@ impl Screens {
                 _ => {}
             },
             Status::Idle => {
-                if menu != Some(Menu::Power) {
+                let is_about_it = match self.place {
+                    Place::Opening | Place::Closing => true,
+                    Place::Menu { menu, .. } => !matches!(menu, Menu::Power | Menu::Options),
+                    _ => false,
+                };
+                if is_about_it {
                     self.place = Place::Home;
                 }
             }
@@ -325,10 +429,6 @@ impl Screens {
         }
     }
 
-    fn open_menu(&mut self, menu: Menu) {
-        self.place = Place::Menu { menu, focused: 0 };
-    }
-
     /// Goes back to the game of the moment, which the agent puts in front.
     fn see_the_game(&mut self) -> Option<FromUi> {
         self.place = Place::Home;
@@ -343,6 +443,7 @@ impl Screens {
         self.place = Place::Closing;
         Some(how)
     }
+
     fn press_home(&mut self, button: Button) -> Option<FromUi> {
         let count = self.games().len();
         match button {
@@ -359,7 +460,10 @@ impl Screens {
                     focused: 0,
                 }
             }
-            Up | Down => {}
+            X if count > 0 => self.open_menu(Menu::Options),
+            Button::Menu => self.open_settings(Row::ALL[0]),
+            ViewButton => self.place = Place::Pads,
+            _ => {}
         }
         None
     }
@@ -390,484 +494,5 @@ impl Screens {
         self.status = Status::Opening(id.clone());
         self.place = Place::Opening;
         FromUi::Play(id)
-    }
-
-    fn options(&self, menu: Menu) -> Vec<Text> {
-        let current = self.current().map(|index| &self.games()[index]);
-        match menu {
-            Menu::Power => vec![Text::ExitLauncher, Text::Cancel],
-            Menu::StillOpening => vec![Text::SeeItOpening, Text::Cancel],
-            Menu::OtherRuns => {
-                let name = current.map(|game| game.name.clone()).unwrap_or_default();
-                vec![Text::ResumeGame(name), Text::CloseAndOpen, Text::Cancel]
-            }
-            Menu::TimedOut if current.is_some_and(|game| game.from_steam) => {
-                vec![Text::OpenBigPicture, Text::TryAgain, Text::Back]
-            }
-            Menu::TimedOut => vec![Text::TryAgain, Text::Back],
-            Menu::Paused => vec![Text::Resume, Text::CloseGame, Text::SeeOtherGames],
-            Menu::ConfirmClose => vec![Text::Cancel, Text::CloseGame],
-            Menu::NotClosed(Stuck::Frozen) => vec![Text::KeepWaiting, Text::ForceClose],
-            Menu::NotClosed(Stuck::StillOpen) => {
-                vec![Text::KeepWaiting, Text::SeeTheGame, Text::ForceClose]
-            }
-            Menu::NotClosed(Stuck::Denied) => vec![Text::SeeTheGame, Text::Back],
-        }
-    }
-
-    /// What B does on a menu.
-    fn leave(&mut self, menu: Menu) -> Option<FromUi> {
-        match menu {
-            Menu::ConfirmClose => {
-                self.open_menu(Menu::Paused);
-                None
-            }
-            Menu::NotClosed(Stuck::Frozen | Stuck::StillOpen) => self.close(FromUi::KeepWaiting),
-            _ => {
-                self.place = Place::Home;
-                None
-            }
-        }
-    }
-
-    /// Acts on an option of a menu.
-    fn choose(&mut self, menu: Menu, option: &Text) -> Option<FromUi> {
-        self.place = Place::Home;
-        match option {
-            Text::CloseGame if menu == Menu::Paused => {
-                self.open_menu(Menu::ConfirmClose);
-                None
-            }
-            Text::CloseGame => self.close(FromUi::Close),
-            Text::CloseAndOpen => {
-                let other = self.game()?.id.clone();
-                self.close(FromUi::Switch(other))
-            }
-            Text::KeepWaiting => self.close(FromUi::KeepWaiting),
-            Text::ForceClose => self.close(FromUi::ForceClose),
-            Text::Resume | Text::ResumeGame(_) | Text::SeeTheGame => self.see_the_game(),
-            Text::ExitLauncher => Some(FromUi::Exit),
-            Text::OpenBigPicture => Some(FromUi::BigPicture),
-            Text::TryAgain => {
-                let id = self.games()[self.current()?].id.clone();
-                Some(self.open(id))
-            }
-            Text::SeeItOpening => {
-                self.selected = self.current()?;
-                self.place = Place::Opening;
-                None
-            }
-            _ => self.leave(menu),
-        }
-    }
-}
-#[cfg(test)]
-mod tests {
-    use tv_core::game::Art;
-
-    use super::*;
-
-    fn card(id: &str) -> Card {
-        Card {
-            id: id.into(),
-            name: id.to_uppercase(),
-            minutes: None,
-            last_played: None,
-            from_steam: id != "pc",
-            art: Art::default(),
-        }
-    }
-
-    /// The main screen with these games.
-    fn with(ids: &[&str]) -> Screens {
-        let mut screens = Screens::new();
-        screens.receive(ToUi::Games(ids.iter().map(|id| card(id)).collect()));
-        screens
-    }
-
-    fn opening(id: &str) -> ToUi {
-        ToUi::Status(Status::Opening(id.into()))
-    }
-
-    fn running(id: &str) -> ToUi {
-        ToUi::Status(Status::Running(id.into()))
-    }
-
-    fn press(screens: &mut Screens, buttons: &[Button]) -> Option<FromUi> {
-        buttons
-            .iter()
-            .fold(None, |_, button| screens.press(*button))
-    }
-
-    /// The title and the options of the menu, and which one has the focus.
-    #[track_caller]
-    fn menu(screens: &Screens) -> (Text, Vec<Text>, usize) {
-        match screens.view() {
-            View::Menu {
-                title,
-                options,
-                focused,
-                ..
-            } => (title, options, focused),
-            other => panic!("{other:?} is not a menu"),
-        }
-    }
-
-    #[test]
-    fn the_row_loops_from_3_games_on() {
-        let mut two = with(&["a", "b"]);
-        press(&mut two, &[Left]);
-        assert_eq!(two.selected(), 0);
-        press(&mut two, &[Right, Right]);
-        assert_eq!(two.selected(), 1);
-        let mut three = with(&["a", "b", "c"]);
-        press(&mut three, &[Left]);
-        assert_eq!(three.selected(), 2);
-        press(&mut three, &[Right]);
-        assert_eq!(three.selected(), 0);
-    }
-
-    #[test]
-    fn a_plays_and_b_goes_home() {
-        let mut screens = with(&["a", "b"]);
-        assert_eq!(
-            press(&mut screens, &[Right, A]),
-            Some(FromUi::Play("b".into()))
-        );
-        assert_eq!(screens.view(), View::Opening(1));
-        assert_eq!(press(&mut screens, &[A]), None);
-        assert_eq!(press(&mut screens, &[B]), None);
-        assert_eq!(screens.view(), View::Home);
-        assert_eq!(screens.note(), Some(Text::Opening));
-        assert_eq!(screens.hint(), Text::SeeItOpening);
-        assert_eq!(press(&mut screens, &[A]), None);
-        assert_eq!(screens.view(), View::Opening(1));
-    }
-
-    #[test]
-    fn b_on_the_main_screen_offers_to_exit() {
-        let mut screens = with(&["a"]);
-        press(&mut screens, &[B]);
-        assert_eq!(
-            menu(&screens),
-            (Text::WhatToDo, vec![Text::ExitLauncher, Text::Cancel], 0)
-        );
-        press(&mut screens, &[Up, Down, Down]);
-        assert_eq!(menu(&screens).2, 1);
-        assert_eq!(press(&mut screens, &[A]), None);
-        assert_eq!(screens.view(), View::Home);
-        assert_eq!(press(&mut screens, &[B, B]), None);
-        assert_eq!(screens.view(), View::Home);
-        assert_eq!(press(&mut screens, &[B, A]), Some(FromUi::Exit));
-    }
-
-    #[test]
-    fn another_game_waits_for_the_one_that_opens() {
-        let mut screens = with(&["a", "b"]);
-        screens.receive(opening("a"));
-        assert_eq!(press(&mut screens, &[Right, A]), None);
-        let options = vec![Text::SeeItOpening, Text::Cancel];
-        assert_eq!(menu(&screens), (Text::StillOpening("A".into()), options, 0));
-        press(&mut screens, &[A]);
-        assert_eq!((screens.view(), screens.selected()), (View::Opening(0), 0));
-        // The question goes away when it no longer makes sense.
-        press(&mut screens, &[B, Right, A]);
-        screens.receive(ToUi::Status(Status::Idle));
-        assert_eq!(screens.view(), View::Home);
-    }
-
-    #[test]
-    fn another_game_waits_for_the_one_that_runs() {
-        let mut screens = with(&["a", "b"]);
-        screens.receive(running("a"));
-        assert_eq!(screens.note(), Some(Text::Running));
-        assert_eq!(screens.hint(), Text::Resume);
-        assert_eq!(press(&mut screens, &[Right, A]), None);
-        let options = vec![
-            Text::ResumeGame("A".into()),
-            Text::CloseAndOpen,
-            Text::Cancel,
-        ];
-        assert_eq!(menu(&screens), (Text::StillOpen("A".into()), options, 0));
-        assert_eq!(press(&mut screens, &[A]), Some(FromUi::Play("a".into())));
-        assert_eq!((screens.view(), screens.selected()), (View::Home, 0));
-        assert_eq!(press(&mut screens, &[A]), Some(FromUi::Play("a".into())));
-    }
-
-    #[test]
-    fn a_game_that_starts_to_run_closes_menus_and_keeps_its_art() {
-        let mut screens = with(&["a", "b"]);
-        press(&mut screens, &[A]);
-        screens.receive(running("a"));
-        assert_eq!(screens.view(), View::Opening(0));
-        // Said again when the interface comes to the front, as the game is gone or minimized.
-        screens.receive(running("a"));
-        assert_eq!(screens.view(), View::Home);
-        let mut screens = with(&["a", "b"]);
-        press(&mut screens, &[A, B, Right, A]);
-        screens.receive(running("a"));
-        assert_eq!((screens.view(), screens.selected()), (View::Home, 0));
-    }
-
-    #[test]
-    fn a_game_that_did_not_open_is_told_from_any_screen() {
-        let mut screens = with(&["a", "b", "pc"]);
-        press(&mut screens, &[A, B, Right, B]);
-        screens.receive(ToUi::Status(Status::TimedOut("a".into())));
-        assert_eq!(screens.selected(), 0);
-        let options = vec![Text::OpenBigPicture, Text::TryAgain, Text::Back];
-        assert_eq!(menu(&screens), (Text::DidNotOpen("A".into()), options, 0));
-        let mut again = screens.clone();
-        assert_eq!(
-            press(&mut again, &[Down, A]),
-            Some(FromUi::Play("a".into()))
-        );
-        assert_eq!(again.view(), View::Opening(0));
-        assert_eq!(press(&mut screens, &[A]), Some(FromUi::BigPicture));
-        assert_eq!(screens.view(), View::Home);
-        // It can be tried again from the main screen too.
-        assert_eq!(press(&mut screens, &[A]), Some(FromUi::Play("a".into())));
-
-        screens.receive(ToUi::Status(Status::TimedOut("pc".into())));
-        assert_eq!(menu(&screens).1, [Text::TryAgain, Text::Back]);
-        let View::Menu { body, .. } = screens.view() else {
-            unreachable!()
-        };
-        assert_eq!(body, None);
-        press(&mut screens, &[Down, A]);
-        assert_eq!(screens.view(), View::Home);
-    }
-
-    #[test]
-    fn without_games_only_exit_is_left() {
-        let mut screens = Screens::new();
-        assert_eq!(screens.view(), View::Home);
-        assert_eq!(press(&mut screens, &[A]), None);
-        screens.receive(ToUi::Games(Vec::new()));
-        assert_eq!(menu(&screens), (Text::NoGames, vec![Text::ExitLauncher], 0));
-        assert_eq!(press(&mut screens, &[B]), None);
-        assert_eq!(press(&mut screens, &[A]), Some(FromUi::Exit));
-        screens.receive(ToUi::Games(vec![card("a")]));
-        assert_eq!(screens.view(), View::Home);
-    }
-
-    #[test]
-    fn the_end_of_a_game_selects_it() {
-        let mut screens = with(&["a", "b", "c"]);
-        press(&mut screens, &[Right, A]);
-        screens.receive(running("b"));
-        press(&mut screens, &[B, Right]);
-        screens.receive(ToUi::Ended("b".into()));
-        assert_eq!((screens.view(), screens.selected()), (View::Home, 1));
-        assert_eq!(screens.note(), None);
-    }
-
-    #[test]
-    fn news_keep_the_selected_game() {
-        let mut screens = with(&["a", "b", "c"]);
-        press(&mut screens, &[Right]);
-        screens.receive(ToUi::Games(["c", "a", "b"].map(card).into()));
-        assert_eq!(screens.selected(), 2);
-        let art = Art {
-            color: [1, 2, 3],
-            ..Art::default()
-        };
-        screens.receive(ToUi::Art {
-            id: "b".into(),
-            art: art.clone(),
-        });
-        assert_eq!((screens.selected(), &screens.games()[2].art), (2, &art));
-        // One that is gone leaves the place to another.
-        screens.receive(ToUi::Games(vec![card("a")]));
-        assert_eq!(screens.selected(), 0);
-    }
-
-    fn stuck(id: &str, stuck: Stuck) -> ToUi {
-        ToUi::Status(Status::Stuck(id.into(), stuck))
-    }
-
-    fn closing(id: &str) -> ToUi {
-        ToUi::Status(Status::Closing(id.into()))
-    }
-
-    /// The menu of the running game `a`, with `b` next to it.
-    fn paused() -> Screens {
-        let mut screens = with(&["a", "b"]);
-        screens.receive(running("a"));
-        screens.receive(ToUi::Paused);
-        screens
-    }
-
-    /// The menu of a game that did not close, for this reason.
-    fn not_closed(why: Stuck) -> Screens {
-        let mut screens = paused();
-        press(&mut screens, &[Down, A, Down, A]);
-        screens.receive(stuck("a", why));
-        screens
-    }
-
-    #[test]
-    fn the_menu_of_a_running_game() {
-        let screens = paused();
-        let options = vec![Text::Resume, Text::CloseGame, Text::SeeOtherGames];
-        assert_eq!(menu(&screens), (Text::IsOpen("A".into()), options, 0));
-        let play = Some(FromUi::Play("a".into()));
-        assert_eq!(press(&mut screens.clone(), &[A]), play);
-        for leave in [&[Down, Down, A][..], &[B]] {
-            let mut screens = screens.clone();
-            assert_eq!(press(&mut screens, leave), None);
-            assert_eq!(screens.view(), View::Home);
-        }
-        // It comes back over any other screen of the launcher, but only for a running game.
-        let mut screens = with(&["a"]);
-        press(&mut screens, &[B]);
-        screens.receive(ToUi::Paused);
-        assert_eq!(menu(&screens).0, Text::WhatToDo);
-        screens.receive(running("a"));
-        screens.receive(ToUi::Paused);
-        screens.receive(running("a"));
-        assert_eq!(menu(&screens).0, Text::IsOpen("A".into()));
-    }
-
-    #[test]
-    fn closing_asks_first() {
-        let mut screens = paused();
-        assert_eq!(press(&mut screens, &[Down, A]), None);
-        let options = vec![Text::Cancel, Text::CloseGame];
-        assert_eq!(
-            menu(&screens),
-            (Text::CloseQuestion("A".into()), options, 0)
-        );
-        for back in [A, B] {
-            let mut screens = screens.clone();
-            assert_eq!(press(&mut screens, &[back]), None);
-            assert_eq!(menu(&screens).0, Text::IsOpen("A".into()));
-        }
-        assert_eq!(press(&mut screens, &[Down, A]), Some(FromUi::Close));
-        assert_eq!(screens.view(), View::Closing(0));
-    }
-
-    #[test]
-    fn closing_ignores_buttons() {
-        let mut screens = paused();
-        press(&mut screens, &[Down, A, Down, A]);
-        for button in [Left, Right, Up, Down, A, B] {
-            assert_eq!(press(&mut screens, &[button]), None);
-            assert_eq!(screens.view(), View::Closing(0));
-        }
-        assert_eq!(screens.call(), None);
-        assert_eq!(screens.view(), View::Closing(0));
-    }
-
-    #[test]
-    fn a_game_that_does_not_close() {
-        let (name, play) = (|| "A".into(), Some(FromUi::Play("a".into())));
-        let screens = not_closed(Stuck::Frozen);
-        let options = vec![Text::KeepWaiting, Text::ForceClose];
-        assert_eq!(menu(&screens), (Text::NotResponding(name()), options, 0));
-        for wait in [A, B] {
-            let mut screens = screens.clone();
-            assert_eq!(press(&mut screens, &[wait]), Some(FromUi::KeepWaiting));
-            assert_eq!(screens.view(), View::Closing(0));
-        }
-        let force = press(&mut screens.clone(), &[Down, A]);
-        assert_eq!(force, Some(FromUi::ForceClose));
-
-        let screens = not_closed(Stuck::StillOpen);
-        let options = vec![Text::KeepWaiting, Text::SeeTheGame, Text::ForceClose];
-        assert_eq!(menu(&screens), (Text::StillOpen(name()), options, 0));
-        assert_eq!(press(&mut screens.clone(), &[B]), Some(FromUi::KeepWaiting));
-        assert_eq!(press(&mut screens.clone(), &[Down, A]), play);
-        let force = press(&mut screens.clone(), &[Down, Down, A]);
-        assert_eq!(force, Some(FromUi::ForceClose));
-
-        let mut screens = not_closed(Stuck::Denied);
-        let options = vec![Text::SeeTheGame, Text::Back];
-        assert_eq!(menu(&screens), (Text::CannotClose(name()), options, 0));
-        assert_eq!(press(&mut screens.clone(), &[A]), play);
-        assert_eq!(press(&mut screens, &[B]), None);
-        // On the main screen, it is a running game like any other.
-        assert_eq!(screens.view(), View::Home);
-        assert_eq!(
-            (screens.note(), screens.hint()),
-            (Some(Text::Running), Text::Resume)
-        );
-        assert_eq!(press(&mut screens, &[A]), play);
-    }
-
-    #[test]
-    fn a_call_goes_back_to_the_game() {
-        let play = Some(FromUi::Play("a".into()));
-        assert_eq!(paused().call(), play);
-        assert_eq!(not_closed(Stuck::StillOpen).call(), play);
-        assert_eq!(not_closed(Stuck::Denied).call(), play);
-        let mut frozen = not_closed(Stuck::Frozen);
-        assert_eq!(frozen.call(), None);
-        assert_eq!(menu(&frozen).0, Text::NotResponding("A".into()));
-    }
-
-    #[test]
-    fn a_call_leaves_the_other_menus() {
-        let mut power = with(&["a", "b"]);
-        assert_eq!(power.call(), None);
-        assert_eq!(power.view(), View::Home);
-        press(&mut power, &[B]);
-        assert_eq!(power.call(), None);
-        assert_eq!(power.view(), View::Home);
-        let mut confirm = paused();
-        press(&mut confirm, &[Down, A]);
-        assert_eq!(confirm.call(), None);
-        assert_eq!(confirm.view(), View::Home);
-        // Nothing while a game opens.
-        let mut opens = with(&["a", "b"]);
-        press(&mut opens, &[A]);
-        assert_eq!(opens.call(), None);
-        assert_eq!(opens.view(), View::Opening(0));
-    }
-
-    #[test]
-    fn the_end_leaves_every_menu() {
-        let mut confirm = paused();
-        press(&mut confirm, &[Down, A]);
-        let mut switch = paused();
-        press(&mut switch, &[B, Right, A]);
-        let mut closes = paused();
-        press(&mut closes, &[Down, A, Down, A]);
-        let menus = [
-            paused(),
-            confirm,
-            switch,
-            closes,
-            not_closed(Stuck::Frozen),
-            not_closed(Stuck::StillOpen),
-            not_closed(Stuck::Denied),
-        ];
-        for mut screens in menus {
-            screens.receive(ToUi::Ended("a".into()));
-            assert_eq!((screens.view(), screens.selected()), (View::Home, 0));
-            // A opens it again, and nothing is said about the one that ended.
-            assert_eq!(press(&mut screens, &[A]), Some(FromUi::Play("a".into())));
-            assert_eq!(screens.view(), View::Opening(0));
-        }
-    }
-
-    #[test]
-    fn the_other_game_opens_after_the_first() {
-        let mut screens = with(&["a", "b"]);
-        screens.receive(running("a"));
-        press(&mut screens, &[Right, A]);
-        assert_eq!(
-            press(&mut screens, &[Down, A]),
-            Some(FromUi::Switch("b".into()))
-        );
-        assert_eq!((screens.view(), screens.selected()), (View::Closing(0), 0));
-        screens.receive(closing("a"));
-        assert_eq!(screens.view(), View::Closing(0));
-        let mut after_force = screens.clone();
-        after_force.receive(stuck("a", Stuck::Frozen));
-        for mut screens in [screens, after_force] {
-            screens.receive(opening("b"));
-            assert_eq!((screens.view(), screens.selected()), (View::Opening(1), 1));
-        }
     }
 }

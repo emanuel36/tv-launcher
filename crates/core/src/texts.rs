@@ -1,6 +1,11 @@
-//! Every text that the user sees, in the three languages of the launcher.
+//! Every text that the user sees, in the three languages of the launcher. The fixed ones of the
+//! settings and of the other screens are in `labels`.
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+use crate::labels::Label;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Language {
     #[default]
     English,
@@ -24,7 +29,7 @@ impl Language {
         }
     }
 
-    fn pick<T>(self, english: T, portuguese: T, spanish: T) -> T {
+    pub(crate) fn pick<T>(self, english: T, portuguese: T, spanish: T) -> T {
         match self {
             Self::English => english,
             Self::Portuguese => portuguese,
@@ -70,6 +75,13 @@ pub enum Text {
     SeeTheGame,
     CannotClose(String),
     CloseAndOpen,
+    /// Only a name.
+    Name(String),
+    HideGame,
+    HowToShowAgain,
+    ChooseFromPc,
+    ChooseGames,
+    OpenSettings,
 }
 
 pub fn text(language: Language, text: &Text) -> String {
@@ -164,6 +176,20 @@ pub fn text(language: Language, text: &Text) -> String {
             "Fechar e abrir o outro",
             "Cerrarlo y abrir el otro",
         ),
+        Text::Name(name) => return name.clone(),
+        Text::HideGame => ("Hide this game", "Ocultar este jogo", "Ocultar este juego"),
+        Text::HowToShowAgain => (
+            "To show it again, go to Settings, Games, Choose games.",
+            "Para mostrar de novo, use Configurações, Jogos, Escolher jogos.",
+            "Para volver a mostrarlo, ve a Ajustes, Juegos, Elegir juegos.",
+        ),
+        Text::ChooseFromPc => (
+            "Choose from your Steam games and the programs installed on this PC.",
+            "Escolha entre os jogos da Steam e os programas instalados neste PC.",
+            "Elige entre tus juegos de Steam y los programas instalados en este PC.",
+        ),
+        Text::ChooseGames => ("Choose games", "Escolher jogos", "Elegir juegos"),
+        Text::OpenSettings => ("Open settings", "Abrir configurações", "Abrir ajustes"),
     };
     let written = language.pick(english, portuguese, spanish);
     match text {
@@ -178,6 +204,41 @@ pub fn text(language: Language, text: &Text) -> String {
         | Text::CannotClose(name) => written.replace("{}", name),
         _ => written.to_owned(),
     }
+}
+
+/// How many games the launcher shows.
+pub fn shown(language: Language, count: usize) -> String {
+    let words = match count {
+        1 => (
+            "game in the launcher",
+            "jogo no launcher",
+            "juego en el launcher",
+        ),
+        _ => (
+            "games in the launcher",
+            "jogos no launcher",
+            "juegos en el launcher",
+        ),
+    };
+    format!("{count} {}", language.pick(words.0, words.1, words.2))
+}
+
+/// What a search brought.
+pub fn new_found(language: Language, count: usize) -> String {
+    let words = match count {
+        0 => return Label::NothingNew.text(language).to_owned(),
+        1 => (
+            "new game found",
+            "jogo novo encontrado",
+            "juego nuevo encontrado",
+        ),
+        _ => (
+            "new games found",
+            "jogos novos encontrados",
+            "juegos nuevos encontrados",
+        ),
+    };
+    format!("{count} {}", language.pick(words.0, words.1, words.2))
 }
 
 /// The line under the name of a game, such as "22 h played · yesterday". `days` is how many days

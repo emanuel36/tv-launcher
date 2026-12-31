@@ -1,0 +1,369 @@
+//! Proves on this PC what the settings, choose games and add game do: a controller that only the
+//! launcher sees goes through them, and what was saved is read after each change. The games are the
+//! fake ones of `examples/fake_window.rs`.
+
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread::sleep;
+use std::time::Duration;
+
+use tv_core::gesture::MENU;
+use tv_core::rows::Row;
+use tv_core::settings::Settings;
+use windows::Win32::Storage::FileSystem::{
+    DDD_EXACT_MATCH_ON_REMOVE, DDD_REMOVE_DEFINITION, DEFINE_DOS_DEVICE_FLAGS, DefineDosDeviceW,
+    GetLogicalDrives,
+};
+use windows::core::HSTRING;
+
+use crate::launcher::SETTINGS;
+use crate::processes::{pids_in_folder, real_path};
+use crate::prove_during_game::hold;
+use crate::prove_return::FILE_NAME;
+use crate::prove_round_trip::{self as trip, Stage};
+use crate::settings_file::SettingsFile;
+use crate::{browse, files};
+
+const DOWN: u16 = 0x0002;
+const RIGHT: u16 = 0x0008;
+const RB: u16 = 0x0200;
+const A: u16 = 0x1000;
+const B: u16 = 0x2000;
+const X: u16 = 0x4000;
+const Y: u16 = 0x8000;
+
+const PRESS: Duration = Duration::from_millis(80);
+/// Time for the agent to answer what a button asked, such as the content of a folder.
+const ANSWER: Duration = Duration::from_millis(400);
+const SAVED: Duration = Duration::from_secs(3);
+const GAME_OPENS: Duration = Duration::from_secs(10);
+
+const STEAM_ID: &str = "steam-10";
+
+type Outcome<T> = Result<T, Box<dyn Error>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Case {
+    /// Every value of every row, and the automatic start of a display.
+    Settings,
+    /// Games are turned off and on, in two of the categories.
+    Choose,
+    /// A search finds a game that was not there before.
+    Search,
+    /// A program is found by its folders, added and opened.
+    Add,
+    /// Choose games opens by itself, only once.
+    FirstUse,
+    /// Every game is hidden, and one comes back.
+    Hide,
+}
+
+impl Case {
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "settings" => Self::Settings,
+            "choose" => Self::Choose,
+            "search" => Self::Search,
+            "add" => Self::Add,
+            "first-use" => Self::FirstUse,
+            "hide" => Self::Hide,
+            _ => return None,
+        })
+    }
+}
+
+/// Runs the proof and writes one line for each run, ending with `RESULT <ok>/<runs>`.
+pub fn run(case: Case, runs: u32, log: &Path) -> Outcome<()> {
+    let mut text = format!("CASE {case:?}\n");
+    let mut ok = 0;
+    for run in 1..=runs {
+        // Each one starts from a new folder.
+        let outcome = Proof::open(case, log).and_then(|mut proof| proof.play());
+        text += &fs::read_to_string(log).unwrap_or_default();
+        text += &match outcome {
+            Ok(()) => format!("RUN {run} OK\n"),
+            Err(error) => format!("RUN {run} FAILED {error}\n"),
+        };
+        ok += u32::from(text.ends_with("OK\n"));
+    }
+    text += &format!("RESULT {ok}/{runs}\n");
+    fs::write(log, text)?;
+    Ok(())
+}
+
+struct Proof {
+    case: Case,
+    stage: Stage,
+    command: Command,
+    root: PathBuf,
+    pad: PathBuf,
+    settings: SettingsFile,
+    folder_game: PathBuf,
+    folder_id: String,
+}
+
+impl Proof {
+    fn open(case: Case, log: &Path) -> Outcome<Self> {
+        let (root, [_, folder_game], mut command) = trip::fakes("--game --seconds 300")?;
+        let pad = root.join("pad.txt");
+        fs::write(&pad, "0000")?;
+        command.arg("--pad").arg(&pad);
+        let file = root.join("data").join(SETTINGS);
+        let settings = SettingsFile::new(file.clone());
+        let folder_id = settings.read().chosen.into_keys().next();
+        if case == Case::FirstUse {
+            files::save(&file, &Settings::default())?;
+        }
+        let stage = Stage::start(trip::Case::Folder, &mut command, &root, &folder_game, log)?;
+        Ok(Self {
+            case,
+            stage,
+            command,
+            root,
+            pad,
+            settings,
+            folder_game,
+            folder_id: folder_id.ok_or("the fake game was not found")?,
+        })
+    }
+
+    fn play(&mut self) -> Outcome<()> {
+        self.wait_for_ui()?;
+        match self.case {
+            Case::Settings => self.change_settings(),
+            Case::Choose => self.choose(),
+            Case::Search => self.search(),
+            Case::Add => self.add(),
+            Case::FirstUse => self.first_use(),
+            Case::Hide => self.hide(),
+        }
+    }
+
+    fn change_settings(&mut self) -> Outcome<()> {
+        let before = self.settings.read();
+        self.press(&[MENU])?;
+        for row in Row::ALL {
+            if row == Row::KnownDisplays {
+                self.press(&[A])?;
+                for is_on in [true, false] {
+                    self.press(&[RIGHT])?;
+                    self.expect("the automatic start of a display", move |settings| {
+                        settings.displays.iter().any(|it| it.auto) == is_on
+                    })?;
+                }
+                self.press(&[B])?;
+            }
+            let count = row.values().len();
+            // Until it is back to where it was.
+            for _ in 0..count {
+                let next = (row.value(&self.settings.read()) + 1) % count;
+                self.press(&[RIGHT])?;
+                self.expect(&format!("{row:?} is {next}"), move |settings| {
+                    row.value(settings) == next
+                })?;
+            }
+            self.press(&[DOWN])?;
+        }
+        self.expect("everything is as before", move |settings| {
+            *settings == before
+        })?;
+        // B leaves the settings, and then A is for the game.
+        self.press(&[B, A])?;
+        self.expect_game()
+    }
+
+    fn choose(&mut self) -> Outcome<()> {
+        self.open_choose()?;
+        let folder = self.folder_id.clone();
+        for is_shown in [false, true] {
+            self.press(&[A])?;
+            self.expect_shown(&folder, is_shown)?;
+        }
+        self.press(&[RIGHT, A])?;
+        self.expect_shown(STEAM_ID, false)?;
+        // Alone in the category of Steam.
+        self.press(&[RB, A])?;
+        self.expect_shown(STEAM_ID, true)?;
+        self.press(&[A])?;
+        self.expect_shown(STEAM_ID, false)?;
+        // The settings, and then the only game that is left.
+        self.press(&[B, B, A])?;
+        self.expect_game()
+    }
+
+    fn search(&mut self) -> Outcome<()> {
+        self.open_choose()?;
+        let game = self.root.join("games").join("New Game");
+        self.make_game(&game)?;
+        self.press(&[Y])?;
+        sleep(2 * ANSWER);
+        // New ones come first, though the name of this one is the last.
+        self.press(&[A])?;
+        let is_new = |id: &str| id.starts_with("pc-") && id.ends_with("new-game");
+        self.expect("the new game is shown", move |settings| {
+            settings.chosen.iter().any(|(id, on)| is_new(id) && *on)
+        })
+    }
+
+    fn add(&mut self) -> Outcome<()> {
+        let folder = self.root.join("drive");
+        let game = folder.join("Added Game");
+        self.make_game(&game)?;
+        let drive = Drive::new(&folder)?;
+        let drives = browse::list(None);
+        let place = drives.iter().position(|it| it.path == drive.path());
+        let place = place.ok_or("the drive of the proof is not listed")?;
+        self.open_choose()?;
+        self.press(&[X])?;
+        self.press(&vec![DOWN; place])?;
+        // The drive, the folder and the program.
+        self.press(&[A, A, A])?;
+        let program = drive.path().join("Added Game").join(FILE_NAME);
+        self.expect("the program was added", move |settings| {
+            settings.added == [program.clone()]
+        })?;
+        // Play now.
+        self.press(&[A])?;
+        self.stage.game = real_path(&game);
+        self.expect_game()?;
+        // Before the drive goes away.
+        self.close_games();
+        Ok(())
+    }
+
+    fn first_use(&mut self) -> Outcome<()> {
+        let folder = self.folder_id.clone();
+        // Games without a store start off.
+        self.press(&[A])?;
+        self.expect_shown(&folder, true)?;
+        self.press(&[B])?;
+        self.expect("the first use is over", |settings| settings.is_set_up)?;
+        self.stage.end_agent()?;
+        if !self.stage.is_gone(Duration::from_secs(5))? {
+            return Err("the interface stayed without the agent".into());
+        }
+        self.stage.start_again(&mut self.command)?;
+        self.wait_for_ui()?;
+        self.press(&[A])?;
+        self.expect_game()
+    }
+
+    fn hide(&mut self) -> Outcome<()> {
+        let folder = self.folder_id.clone();
+        self.press(&[X, A])?;
+        self.expect_shown(&folder, false)?;
+        self.press(&[X, A])?;
+        self.expect_shown(STEAM_ID, false)?;
+        // Without games, the first option is to choose them.
+        self.press(&[A, A])?;
+        self.expect_shown(&folder, true)?;
+        self.press(&[B, B, A])?;
+        self.expect_game()
+    }
+
+    fn wait_for_ui(&mut self) -> Outcome<()> {
+        self.stage.wait_for_ui()?;
+        // Time to list the games and to draw.
+        sleep(Duration::from_secs(1));
+        Ok(())
+    }
+
+    fn open_choose(&mut self) -> Outcome<()> {
+        let place = Row::ALL.iter().position(|row| *row == Row::ChooseGames);
+        self.press(&[MENU])?;
+        self.press(&vec![DOWN; place.unwrap_or(0)])?;
+        self.press(&[A])
+    }
+
+    fn press(&self, buttons: &[u16]) -> Outcome<()> {
+        for button in buttons {
+            hold(&self.pad, *button, PRESS)?;
+            let is_move = [DOWN, RIGHT].contains(button);
+            sleep(if is_move { PRESS } else { ANSWER });
+        }
+        Ok(())
+    }
+
+    /// Waits until the saved settings are as they should.
+    fn expect(&mut self, what: &str, is_right: impl Fn(&Settings) -> bool) -> Outcome<()> {
+        let settings = &self.settings;
+        let is_saved = |_: &Stage| Ok(is_right(&settings.read()));
+        if !self.stage.wait_until(SAVED, is_saved)? {
+            return Err(format!("not saved: {what}").into());
+        }
+        self.stage.log(what)
+    }
+
+    fn expect_shown(&mut self, id: &str, is_shown: bool) -> Outcome<()> {
+        self.expect(&format!("{id} is shown: {is_shown}"), |settings| {
+            settings.chosen.get(id) == Some(&is_shown)
+        })
+    }
+
+    fn expect_game(&mut self) -> Outcome<()> {
+        if !self
+            .stage
+            .wait_until(GAME_OPENS, |stage| stage.is_game_in_front())?
+        {
+            return Err("the game is not in front".into());
+        }
+        self.stage.log("the game is in front")
+    }
+
+    /// Puts a fake game in a new folder.
+    fn make_game(&self, folder: &Path) -> Outcome<()> {
+        fs::create_dir_all(folder)?;
+        for name in [FILE_NAME, "args.txt"] {
+            fs::copy(self.folder_game.join(name), folder.join(name))?;
+        }
+        Ok(())
+    }
+
+    fn close_games(&self) {
+        for pid in pids_in_folder(&self.stage.game).unwrap_or_default() {
+            // It may have closed by itself meanwhile.
+            let _ = trip::end(pid);
+        }
+    }
+}
+
+impl Drop for Proof {
+    fn drop(&mut self) {
+        self.close_games();
+    }
+}
+
+/// A letter of a drive that leads to a folder, until this goes out of scope. The folder of the
+/// proof is inside a hidden one, where Add game does not go.
+struct Drive {
+    letter: String,
+    folder: HSTRING,
+}
+
+impl Drive {
+    fn new(folder: &Path) -> Outcome<Self> {
+        let used = unsafe { GetLogicalDrives() };
+        let free = ('D'..='Z').rev().find(|letter| {
+            let bit = *letter as u32 - 'A' as u32;
+            used & (1 << bit) == 0
+        });
+        let letter = format!("{}:", free.ok_or("no letter is free")?);
+        let folder = HSTRING::from(folder);
+        let name = HSTRING::from(&letter);
+        unsafe { DefineDosDeviceW(DEFINE_DOS_DEVICE_FLAGS(0), &name, &folder)? };
+        Ok(Self { letter, folder })
+    }
+
+    fn path(&self) -> PathBuf {
+        PathBuf::from(format!(r"{}\", self.letter))
+    }
+}
+
+impl Drop for Drive {
+    fn drop(&mut self) {
+        let flags = DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE;
+        let _ = unsafe { DefineDosDeviceW(flags, &HSTRING::from(&self.letter), &self.folder) };
+    }
+}

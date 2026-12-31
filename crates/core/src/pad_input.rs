@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use crate::game::Button;
+use crate::gesture::{MENU, VIEW};
 
 /// Bits of the buttons, as XInput gives them.
 const DPAD_UP: u16 = 0x0001;
@@ -11,6 +12,10 @@ const DPAD_LEFT: u16 = 0x0004;
 const DPAD_RIGHT: u16 = 0x0008;
 const PAD_A: u16 = 0x1000;
 const PAD_B: u16 = 0x2000;
+const PAD_X: u16 = 0x4000;
+const PAD_Y: u16 = 0x8000;
+const PAD_L: u16 = 0x0100;
+const PAD_R: u16 = 0x0200;
 
 /// How far the stick must be pushed to count, and how near the center it is released.
 const STICK_PRESSED: u16 = 16_384;
@@ -22,21 +27,26 @@ const FAST_REPEAT: Duration = Duration::from_millis(90);
 /// Repeats before the fast ones.
 const SLOW_REPEATS: u32 = 5;
 
-const BUTTONS: [(Button, u16); 6] = [
+const BUTTONS: [(Button, u16); 10] = [
     (Button::Left, DPAD_LEFT),
     (Button::Right, DPAD_RIGHT),
     (Button::Up, DPAD_UP),
     (Button::Down, DPAD_DOWN),
     (Button::A, PAD_A),
     (Button::B, PAD_B),
+    (Button::X, PAD_X),
+    (Button::Y, PAD_Y),
+    (Button::L, PAD_L),
+    (Button::R, PAD_R),
 ];
 
-/// The buttons and the left stick of a controller. `y` grows upwards.
+/// The buttons and the sticks of a controller. `x` and `y` are of the left one. `y` grows upwards.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sample {
     pub buttons: u16,
     pub x: i16,
     pub y: i16,
+    pub right: (i16, i16),
 }
 
 impl Sample {
@@ -56,6 +66,10 @@ pub struct PadInput {
     /// Direction of the stick, as the bit of the same direction in the D-pad.
     stick: u16,
     repeat: Option<Repeat>,
+    /// Menu and View count when released, as both together call the launcher.
+    center: u16,
+    /// Both were down, so neither counts.
+    were_both: bool,
 }
 
 #[derive(Debug)]
@@ -74,6 +88,9 @@ impl PadInput {
             *self = Self::default();
             return None;
         };
+        if let Some(button) = self.update_center(sample.buttons & (MENU | VIEW)) {
+            return Some(button);
+        }
         self.stick = stick_direction(self.stick, sample);
         let pressed = sample.buttons | self.stick;
         self.counted &= pressed;
@@ -83,7 +100,13 @@ impl PadInput {
         let new = pressed & !self.counted & !self.ignored;
         if let Some((button, bit)) = BUTTONS.into_iter().find(|(_, bit)| new & bit != 0) {
             self.counted |= bit;
-            if !matches!(button, Button::A | Button::B) {
+            let is_direction = |button| {
+                matches!(
+                    button,
+                    Button::Left | Button::Right | Button::Up | Button::Down
+                )
+            };
+            if is_direction(button) {
                 self.repeat = Some(Repeat {
                     button,
                     bit,
@@ -102,6 +125,19 @@ impl PadInput {
                 FAST_REPEAT
             };
         Some(repeat.button)
+    }
+
+    fn update_center(&mut self, held: u16) -> Option<Button> {
+        let released = std::mem::replace(&mut self.center, held) & !held & !self.ignored;
+        self.were_both |= held == MENU | VIEW;
+        let were_both = self.were_both;
+        self.were_both &= held != 0;
+        match released {
+            _ if were_both => None,
+            MENU => Some(Button::Menu),
+            VIEW => Some(Button::View),
+            _ => None,
+        }
     }
 
     /// Makes everything that is pressed now do nothing until it is released. Used when the
@@ -135,7 +171,11 @@ mod tests {
 
     #[test]
     fn a_stick_that_drifts_is_not_in_use() {
-        let sample = |buttons, x| Sample { buttons, x, y: 0 };
+        let sample = |buttons, x| Sample {
+            buttons,
+            x,
+            ..Sample::default()
+        };
         assert!(sample(0x0100, 0).in_use());
         assert!(sample(0, i16::MIN).in_use());
         assert!(!sample(0, 4000).in_use());
@@ -144,13 +184,16 @@ mod tests {
     fn sample(buttons: u16) -> Option<Sample> {
         Some(Sample {
             buttons,
-            x: 0,
-            y: 0,
+            ..Sample::default()
         })
     }
 
     fn stick(x: i16, y: i16) -> Option<Sample> {
-        Some(Sample { buttons: 0, x, y })
+        Some(Sample {
+            x,
+            y,
+            ..Sample::default()
+        })
     }
 
     fn ms(value: u64) -> Duration {
@@ -189,6 +232,31 @@ mod tests {
                 .count();
             assert_eq!(presses, 1);
         }
+    }
+
+    #[test]
+    fn menu_and_view_count_when_released() {
+        let mut pad = PadInput::default();
+        for (bit, button) in [(MENU, Button::Menu), (VIEW, Button::View)] {
+            assert_eq!(pad.update(ms(0), sample(bit)), None);
+            assert_eq!(pad.update(ms(8), sample(bit)), None);
+            assert_eq!(pad.update(ms(16), sample(0)), Some(button));
+            assert_eq!(pad.update(ms(24), sample(0)), None);
+        }
+        // Held since the game, it is not for the launcher.
+        pad.ignore_held();
+        assert_eq!(pad.update(ms(32), sample(MENU)), None);
+        assert_eq!(pad.update(ms(40), sample(0)), None);
+    }
+
+    #[test]
+    fn both_together_open_nothing() {
+        let mut pad = PadInput::default();
+        for held in [MENU, MENU | VIEW, VIEW, 0] {
+            assert_eq!(pad.update(ms(0), sample(held)), None);
+        }
+        assert_eq!(pad.update(ms(8), sample(MENU)), None);
+        assert_eq!(pad.update(ms(16), sample(0)), Some(Button::Menu));
     }
 
     #[test]

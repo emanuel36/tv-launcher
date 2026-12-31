@@ -1,17 +1,17 @@
 //! Draws the covers of the Showcase into a texture that Slint shows as an image.
 
+use image::RgbaImage;
 use image::imageops::thumbnail;
-use image::{Rgba, RgbaImage};
 use slint::wgpu_30::wgpu;
 use tv_core::carousel::Placement;
 use wgpu::util::DeviceExt;
+
+use crate::images::plain_card;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SAMPLES: u32 = 4;
 /// Numbers in each instance: center, turn, look and glow, as in the shader.
 const INSTANCE_FLOATS: usize = 12;
-/// Darker end of the card of a game without a cover.
-const CARD_END: [u8; 3] = [0x0b, 0x0c, 0x10];
 
 /// What is drawn for a game.
 #[derive(Clone)]
@@ -258,22 +258,6 @@ fn create_group(
                 resource: wgpu::BindingResource::Sampler(sampler),
             },
         ],
-    })
-}
-
-/// A card with a diagonal from the color to almost black, as in the prototype.
-fn plain_card(color: [u8; 3]) -> RgbaImage {
-    let (width, height) = (230.0f32, 345.0f32);
-    let (sin, cos) = 160f32.to_radians().sin_cos();
-    let length = width * sin.abs() + height * cos.abs();
-    RgbaImage::from_fn(width as u32, height as u32, |x, y| {
-        let (x, y) = (x as f32 + 0.5 - width / 2.0, y as f32 + 0.5 - height / 2.0);
-        let place = (x * sin - y * cos) / length + 0.5;
-        let mix = |i: usize| {
-            let (from, to) = (f32::from(color[i]), f32::from(CARD_END[i]));
-            (from + (to - from) * place).round() as u8
-        };
-        Rgba([mix(0), mix(1), mix(2), 255])
     })
 }
 
