@@ -86,6 +86,9 @@ labels! {
     OnlyWhileOpen: "Windows goes back to its own settings when you leave the launcher.",
         "Ao sair do launcher, o Windows volta para as configurações dele.",
         "Al salir del launcher, Windows vuelve a sus propios ajustes.";
+    CloseGameToChoose: "Close the game to change the picture.",
+        "Feche o jogo para mudar a imagem.",
+        "Cierra el juego para cambiar la imagen.";
     ConnectToChoose: "Connect this display to choose its picture.",
         "Conecte esta tela para escolher a imagem dela.",
         "Conecta esta pantalla para elegir su imagen.";

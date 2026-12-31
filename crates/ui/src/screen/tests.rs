@@ -746,6 +746,21 @@ fn a_picture_is_chosen_first_and_then_applied() {
 }
 
 #[test]
+fn a_picture_waits_for_the_end_of_a_game() {
+    let mut screens = displays(Some(false));
+    press(&mut screens, &[Down, A, Left]);
+    assert_eq!(around(&screens).1, Some(Label::PressToApply));
+    screens.status = Status::Running("0".into());
+    assert_eq!(around(&screens).1, Some(Label::CloseGameToChoose));
+    assert_eq!(press(&mut screens, &[A]), None);
+    press(&mut screens, &[Left]);
+    assert_eq!(values(&screens)[0], Value::Size(1920, 1080));
+    // The rest of the page works.
+    let auto = Some(FromUi::Auto("tv".into(), true));
+    assert_eq!(press(&mut screens, &[Down, Down, Down, A]), auto);
+}
+
+#[test]
 fn a_rate_that_the_new_resolution_does_not_have_is_automatic_again() {
     let mut screens = displays(None);
     press(&mut screens, &[Down, A, Down, Right, Right]);

@@ -35,11 +35,15 @@ impl Launcher {
 
     pub(super) fn set_auto(&mut self, id: &str, is_on: bool) {
         self.log(format!("a display opens by itself: {is_on}"));
-        let id = id.to_owned();
+        let known = id.to_owned();
         self.change(move |settings| {
-            let known = settings.displays.iter_mut().find(|it| it.id == id);
+            let known = settings.displays.iter_mut().find(|it| it.id == known);
             known.into_iter().for_each(|it| it.auto = is_on);
         });
+        if is_on && self.tv.session.is_by_hand() && self.tv.session.display() == Some(id) {
+            self.tv.session.stop_being_by_hand();
+            self.apply_again();
+        }
     }
 
     pub(super) fn show_game(&mut self, id: &str, is_shown: bool) {

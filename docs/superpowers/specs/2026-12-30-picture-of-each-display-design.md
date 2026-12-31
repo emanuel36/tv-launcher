@@ -36,6 +36,10 @@ applies all of it, and B leaves without applying.
 **Question:** if the picture changed, the launcher asks whether to keep it. Without an answer in
 10 s, it goes back, and nothing is saved. The agent counts the time, so it also goes back if the
 interface ends. "Undo" has the focus, so that a second press does not keep a bad picture.
+If the display refuses the old picture, the agent tries again for 10 s, and then lets Windows take
+its own.
+
+**Games:** while one is open, the picture cannot be changed, and the page says so.
 
 **Another display:** with the launcher on one display, a choice for another one is only saved, and
 used the next time that the launcher opens there.
@@ -43,7 +47,7 @@ used the next time that the launcher opens there.
 **Leaving:** as with a TV session, everything goes back with Exit, when the display is gone, or if
 the program ends. On a display where the launcher does not open by itself, a choice starts a session
 that only changes the picture: the sound stays, and the launcher does not close if the display
-leaves. A display where it opens by itself comes first.
+leaves. A display where it opens by itself comes first, but only once no game is open.
 
 **Not possible:** the page of a display that is not connected, or of a streaming program, only has
 the last row, and says why.

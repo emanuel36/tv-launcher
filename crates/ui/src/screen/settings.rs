@@ -3,7 +3,7 @@
 use tv_core::battery::{Battery, Pad};
 use tv_core::displays::{Abilities, Mode, Picture};
 use tv_core::game::Button::{self, A, B, Down, L, Left, Menu, R, Right, Up};
-use tv_core::game::FromUi;
+use tv_core::game::{FromUi, Status};
 use tv_core::labels::Label;
 use tv_core::rows::Row;
 use tv_core::settings::Known;
@@ -271,6 +271,8 @@ impl Screens {
                 display.auto = !display.auto;
                 return Some(FromUi::Auto(display.id.clone(), display.auto));
             }
+            // It would change under the game.
+            Left | Right | A if self.status != Status::Idle => {}
             A if self.draft != display.picture => {
                 self.applied = (at, focused);
                 return Some(FromUi::Picture(display.id.clone(), self.draft));
@@ -296,6 +298,7 @@ impl Screens {
             _ if self.is_refused => Label::PictureRefused,
             None => Label::ConnectToChoose,
             Some(_) if !is_known => Label::StreamedPicture,
+            Some(_) if self.status != Status::Idle => Label::CloseGameToChoose,
             Some(_) if self.draft != display.picture => Label::PressToApply,
             Some(_) => Label::OnlyWhileOpen,
         };

@@ -99,6 +99,11 @@ impl TvSession {
         });
     }
 
+    /// The user turned the automatic start of the display of the session on.
+    pub fn stop_being_by_hand(&mut self) {
+        self.current.iter_mut().for_each(|it| it.by_hand = false);
+    }
+
     /// Whether the session is on a display where the launcher does not open by itself.
     pub fn is_by_hand(&self) -> bool {
         self.current.as_ref().is_some_and(|current| current.by_hand)
@@ -179,6 +184,10 @@ impl Current {
         if input.active.as_ref() != Some(&self.id) {
             // Another one is where the launcher opens by itself.
             let makes_way = self.by_hand && input.active.is_some();
+            if makes_way && input.is_game_open {
+                // Its picture stays until the game ends.
+                return (Vec::new(), false);
+            }
             if makes_way || self.gone.is_some() && input.event == Some(Happened::Called) {
                 // The user goes on without this display, so the launcher stays.
                 return (vec![Action::Undo], true);
@@ -551,6 +560,34 @@ mod tests {
         assert_eq!(session.update(s(12.0), input(TV)), []);
         assert_eq!(session.update(s(17.0), input(TV)), [apply(false)]);
         assert!(!session.is_by_hand());
+    }
+
+    #[test]
+    fn a_tv_does_not_disturb_a_game_on_another_display() {
+        let mut session = by_hand();
+        let playing = || Input {
+            is_game_open: true,
+            ..input(TV)
+        };
+        assert_eq!(session.update(s(11.0), playing()), []);
+        assert_eq!(session.update(s(60.0), playing()), []);
+        assert_eq!(session.update(s(61.0), input(TV)), [Action::Undo]);
+        assert_eq!(session.display(), None);
+    }
+
+    #[test]
+    fn a_session_by_hand_may_become_one_of_a_tv() {
+        let mut session = by_hand();
+        session.stop_being_by_hand();
+        assert_eq!(
+            (session.display(), session.is_by_hand()),
+            (Some("desk"), false)
+        );
+        assert_eq!(session.update(s(11.0), input("")), [Action::Hide]);
+        assert_eq!(
+            session.update(s(21.0), input("")),
+            [Action::Close, Action::Undo]
+        );
     }
 
     #[test]
