@@ -1,43 +1,112 @@
+import { Home, Hints, Status } from "home.slint";
+import { Menu } from "menu.slint";
+import { Opening } from "opening.slint";
+
+export enum Screen { home, opening, menu }
+export enum Pressed { left, right, up, down, a, b }
+
 export component MainWindow inherits Window {
+    in property <Screen> screen;
+    in property <image> background-a;
+    in property <image> background-b;
+    in property <float> background-mix;
     in property <image> carousel;
-    in property <string> game-name;
-    callback move(int);
-    callback quit();
+    in property <image> art;
+    in property <color> tone;
+    in property <string> name;
+    in property <string> note;
+    in property <string> clock;
+    in property <bool> controller;
+    in property <float> home-presence: 1;
+    in property <float> hints-presence;
+    in property <float> art-grown;
+    in property <string> hint-play;
+    in property <string> hint-exit;
+    in property <bool> busy;
+    in property <string> menu-title;
+    in property <string> menu-body;
+    in property <[string]> menu-options;
+    in property <int> menu-focused;
+    callback press(Pressed);
+    // Something arrived from another thread.
+    callback news();
+    // No button was pressed for a while.
+    callback rest();
 
     title: "TV Launcher";
     background: #07080b;
     no-frame: true;
+    default-font-family: "Segoe UI Variable Display";
     forward-focus: keys;
 
-    Image {
-        width: 100%;
-        height: 100%;
-        source: root.carousel;
-        image-fit: fill;
+    Home {
+        background-a: root.background-a;
+        background-b: root.background-b;
+        mix: root.background-mix;
+        tone: root.tone;
+        carousel: root.carousel;
+        name: root.name;
+        note: root.note;
+        presence: root.home-presence;
     }
 
-    Text {
-        y: root.height * 80%;
-        width: 100%;
-        horizontal-alignment: center;
-        text: root.game-name;
-        color: white;
-        font-size: root.width * 2.6%;
-        font-weight: 700;
+    Hints {
+        y: root.height - self.height - root.width * 1.5%;
+        opacity: root.hints-presence;
+        play: root.hint-play;
+        exit: root.hint-exit;
+    }
+
+    if root.screen == Screen.menu: Menu {
+        title: root.menu-title;
+        body: root.menu-body;
+        options: root.menu-options;
+        focused: root.menu-focused;
+    }
+
+    Opening {
+        open: root.screen == Screen.opening;
+        grown: root.art-grown;
+        busy: root.busy;
+        art: root.art;
+        tone: root.tone;
+        name: root.name;
+    }
+
+    if root.screen != Screen.opening: Status {
+        clock: root.clock;
+        controller: root.controller;
     }
 
     keys := FocusScope {
         key-pressed(event) => {
             if (event.text == Key.LeftArrow) {
-                root.move(-1);
+                root.press(Pressed.left);
                 return accept;
             }
             if (event.text == Key.RightArrow) {
-                root.move(1);
+                root.press(Pressed.right);
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.press(Pressed.up);
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                root.press(Pressed.down);
+                return accept;
+            }
+            // Holding these does nothing more, as with the controller.
+            if (event.text == Key.Return) {
+                if (!event.repeat) {
+                    root.press(Pressed.a);
+                }
                 return accept;
             }
             if (event.text == Key.Escape) {
-                root.quit();
+                if (!event.repeat) {
+                    root.press(Pressed.b);
+                }
                 return accept;
             }
             reject

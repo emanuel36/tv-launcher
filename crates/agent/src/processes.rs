@@ -16,6 +16,20 @@ use windows::core::{PWSTR, Result};
 /// Longest path Windows can return, in UTF-16 units.
 const MAX_LONG_PATH: usize = 32_768;
 
+/// The folder that a link or junction leads to. Windows reports the programs of processes with
+/// their real path. A folder that cannot be opened is returned as it is.
+pub fn real_path(folder: &Path) -> PathBuf {
+    let Ok(real) = std::fs::canonicalize(folder) else {
+        return folder.to_owned();
+    };
+    let text = real.to_string_lossy();
+    match (text.strip_prefix(r"\\?\UNC\"), text.strip_prefix(r"\\?\")) {
+        (Some(share), _) => PathBuf::from(format!(r"\\{share}")),
+        (None, Some(path)) => PathBuf::from(path),
+        (None, None) => real,
+    }
+}
+
 /// Whether `exe` is somewhere inside `folder`. Ignores case and compares whole names, so
 /// `Foo 2` is not inside `Foo`.
 pub fn is_inside(folder: &Path, exe: &Path) -> bool {
@@ -24,9 +38,10 @@ pub fn is_inside(folder: &Path, exe: &Path) -> bool {
         a.as_os_str().to_string_lossy().to_lowercase()
             == b.as_os_str().to_string_lossy().to_lowercase()
     };
-    folder
-        .components()
-        .all(|part| parts.next().is_some_and(|other| same(part, other)))
+    folder.components().next().is_some()
+        && folder
+            .components()
+            .all(|part| parts.next().is_some_and(|other| same(part, other)))
         && parts.next().is_some()
 }
 
@@ -51,6 +66,18 @@ pub fn pids_in_folder(folder: &Path) -> Result<Vec<u32>> {
         Err(error) if error.code() != ERROR_NO_MORE_FILES.to_hresult() => Err(error),
         _ => Ok(pids),
     }
+}
+
+/// Whether a process runs from one of these folders. If Windows does not tell, it may.
+pub fn may_be_inside(pid: u32, folders: &[PathBuf]) -> bool {
+    pid != 0
+        && program_path(pid).is_none_or(|exe| folders.iter().any(|folder| is_inside(folder, &exe)))
+}
+
+/// File name of the program of a process, if Windows allows reading it.
+pub fn program_name(pid: u32) -> Option<String> {
+    let path = program_path(pid)?;
+    Some(path.file_name()?.to_string_lossy().into_owned())
 }
 
 /// Full path of the program of a process, if Windows allows reading it.
@@ -93,6 +120,29 @@ mod tests {
             Path::new(r"C:\Games\Foo"),
             Path::new(r"C:\Games\Foo 2\game.exe")
         ));
+    }
+
+    #[test]
+    fn an_empty_folder_contains_nothing() {
+        assert!(!is_inside(Path::new(""), Path::new(r"C:\a.exe")));
+    }
+
+    #[test]
+    fn a_junction_leads_to_the_real_folder() {
+        let root = std::env::temp_dir().join(format!("tv-junction-{}", std::process::id()));
+        let (target, link) = (root.join("target"), root.join("link"));
+        std::fs::create_dir_all(&target).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&link, &target])
+            .output()
+            .unwrap();
+        let (from_link, from_target) = (real_path(&link), real_path(&target));
+        std::fs::remove_dir(&link).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(made.status.success());
+        assert_eq!(from_link, from_target);
+        assert!(!from_link.to_string_lossy().starts_with(r"\\?\"));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Reads Xbox controllers through XInput, which works while another program is in front.
 
+use tv_core::pad_input::Sample;
 use windows::Win32::Foundation::{ERROR_SUCCESS, HMODULE};
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -50,11 +51,15 @@ impl XInput {
         self.has_guide
     }
 
-    /// The buttons pressed on a controller, or `None` if that slot (0 to 3) has none.
-    pub fn buttons(&self, slot: u32) -> Option<u16> {
+    /// The state of a controller, or `None` if that slot (0 to 3) has none.
+    pub fn sample(&self, slot: u32) -> Option<Sample> {
         let mut state = State::default();
         let result = unsafe { (self.get_state)(slot, &mut state) };
-        (result == ERROR_SUCCESS.0).then_some(state.buttons)
+        (result == ERROR_SUCCESS.0).then_some(Sample {
+            buttons: state.buttons,
+            x: state.sticks[0],
+            y: state.sticks[1],
+        })
     }
 }
 
@@ -71,7 +76,7 @@ mod tests {
     fn loads_and_reads_all_slots() {
         let input = XInput::load().unwrap();
         for slot in 0..4 {
-            input.buttons(slot);
+            input.sample(slot);
         }
     }
 }

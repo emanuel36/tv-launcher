@@ -1,15 +1,24 @@
 //! Draws the covers of the Showcase into a texture that Slint shows as an image.
 
-use image::RgbaImage;
 use image::imageops::thumbnail;
+use image::{Rgba, RgbaImage};
 use slint::wgpu_30::wgpu;
 use tv_core::carousel::Placement;
 use wgpu::util::DeviceExt;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SAMPLES: u32 = 4;
-/// Numbers in each instance: center, turn and look, as in the shader.
-const INSTANCE_FLOATS: usize = 8;
+/// Numbers in each instance: center, turn, look and glow, as in the shader.
+const INSTANCE_FLOATS: usize = 12;
+/// Darker end of the card of a game without a cover.
+const CARD_END: [u8; 3] = [0x0b, 0x0c, 0x10];
+
+/// What is drawn for a game.
+#[derive(Clone)]
+struct Card {
+    image: wgpu::BindGroup,
+    color: [f32; 3],
+}
 
 /// Draws covers with perspective, round corners and shadows on a transparent background.
 pub struct CarouselRenderer {
@@ -28,9 +37,10 @@ pub struct CarouselRenderer {
     sampler: wgpu::Sampler,
     cover_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
+    glow_pipeline: wgpu::RenderPipeline,
     /// Undoes that multiplication, as Slint does it again.
     straight_pipeline: wgpu::RenderPipeline,
-    covers: Vec<wgpu::BindGroup>,
+    cards: Vec<Option<Card>>,
 }
 
 impl CarouselRenderer {
@@ -55,7 +65,7 @@ impl CarouselRenderer {
             array_stride: (INSTANCE_FLOATS * size_of::<f32>()) as u64,
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &wgpu::vertex_attr_array![
-                0 => Float32x2, 1 => Float32x2, 2 => Float32x4
+                0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4
             ],
         })];
         let pipeline = |name: &str, group, buffers, samples| {
@@ -70,31 +80,47 @@ impl CarouselRenderer {
             blended,
             cover_pipeline: pipeline("cover", Some(&cover_layout), &instances, SAMPLES),
             shadow_pipeline: pipeline("shadow", None, &instances, SAMPLES),
+            glow_pipeline: pipeline("glow", None, &instances, SAMPLES),
             straight_pipeline: pipeline("straight", Some(&cover_layout), &[], 1),
             sampler,
             cover_layout,
-            covers: Vec::new(),
+            cards: Vec::new(),
             device,
             queue,
         }
     }
 
-    /// Replaces the covers. The position of each one is the index of its game.
-    pub fn set_covers(&mut self, covers: &[RgbaImage]) {
-        self.covers = covers.iter().map(|cover| self.upload(cover)).collect();
+    /// Sets how the game with this index looks. Without a cover, it is a card of its color.
+    pub fn set_cover(&mut self, game: usize, color: [u8; 3], cover: Option<&RgbaImage>) {
+        let image = match cover {
+            Some(cover) => self.upload(cover),
+            None => self.upload(&plain_card(color)),
+        };
+        if self.cards.len() <= game {
+            self.cards.resize(game + 1, None);
+        }
+        let color = color.map(|c| f32::from(c) / 255.0);
+        self.cards[game] = Some(Card { image, color });
     }
 
-    /// Draws one frame, with the color not multiplied by the alpha, as Slint expects. Placements of
-    /// games without a cover are skipped.
+    /// Changes the list of games. Each one is given by its index in the old list, or `None` if it
+    /// is new, and then it is not drawn until it has a cover.
+    pub fn arrange(&mut self, games: &[Option<usize>]) {
+        let old = |game: &Option<usize>| self.cards.get((*game)?).cloned().flatten();
+        self.cards = games.iter().map(old).collect();
+    }
+
+    /// Draws one frame, with the color not multiplied by the alpha, as Slint expects. Games that
+    /// were not set are skipped.
     pub fn render(&mut self, placements: &[Placement]) -> wgpu::Texture {
         let screen_height = 100.0 * self.size.height as f32 / self.size.width as f32;
-        let drawn: Vec<&Placement> = placements
+        let drawn: Vec<(&Placement, &Card)> = placements
             .iter()
-            .filter(|p| p.game < self.covers.len())
+            .filter_map(|p| Some((p, self.cards.get(p.game)?.as_ref()?)))
             .collect();
         let instances: Vec<u8> = drawn
             .iter()
-            .flat_map(|placement| instance(placement, screen_height))
+            .flat_map(|(placement, card)| instance(placement, card.color, screen_height))
             .flat_map(f32::to_le_bytes)
             .collect();
         let instances = self
@@ -126,11 +152,15 @@ impl CarouselRenderer {
             if !drawn.is_empty() {
                 pass.set_vertex_buffer(0, instances.slice(..));
             }
-            for (index, placement) in (0u32..).zip(&drawn) {
+            for (index, (placement, card)) in (0u32..).zip(&drawn) {
+                if placement.selected > 0.0 {
+                    pass.set_pipeline(&self.glow_pipeline);
+                    pass.draw(0..4, index..index + 1);
+                }
                 pass.set_pipeline(&self.shadow_pipeline);
                 pass.draw(0..4, index..index + 1);
                 pass.set_pipeline(&self.cover_pipeline);
-                pass.set_bind_group(0, &self.covers[placement.game], &[]);
+                pass.set_bind_group(0, &card.image, &[]);
                 pass.draw(0..4, index..index + 1);
             }
         }
@@ -226,7 +256,28 @@ fn create_group(
         ],
     })
 }
-fn instance(placement: &Placement, screen_height: f32) -> [f32; INSTANCE_FLOATS] {
+
+/// A card with a diagonal from the color to almost black, as in the prototype.
+fn plain_card(color: [u8; 3]) -> RgbaImage {
+    let (width, height) = (230.0f32, 345.0f32);
+    let (sin, cos) = 160f32.to_radians().sin_cos();
+    let length = width * sin.abs() + height * cos.abs();
+    RgbaImage::from_fn(width as u32, height as u32, |x, y| {
+        let (x, y) = (x as f32 + 0.5 - width / 2.0, y as f32 + 0.5 - height / 2.0);
+        let place = (x * sin - y * cos) / length + 0.5;
+        let mix = |i: usize| {
+            let (from, to) = (f32::from(color[i]), f32::from(CARD_END[i]));
+            (from + (to - from) * place).round() as u8
+        };
+        Rgba([mix(0), mix(1), mix(2), 255])
+    })
+}
+
+fn instance(
+    placement: &Placement,
+    [red, green, blue]: [f32; 3],
+    screen_height: f32,
+) -> [f32; INSTANCE_FLOATS] {
     let (sin, cos) = placement.rotation.to_radians().sin_cos();
     [
         placement.x,
@@ -237,6 +288,10 @@ fn instance(placement: &Placement, screen_height: f32) -> [f32; INSTANCE_FLOATS]
         placement.brightness,
         placement.alpha,
         screen_height,
+        red,
+        green,
+        blue,
+        placement.selected,
     ]
 }
 

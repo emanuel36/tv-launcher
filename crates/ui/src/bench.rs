@@ -1,132 +1,169 @@
-//! Movement of the row of covers.
+//! Measures the interface by itself, with invented games and presses.
 
-use std::time::Duration;
+use std::error::Error;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
 
-/// How long it takes to go to the next game.
-const MOVE: Duration = Duration::from_millis(380);
-/// Control points of the design's `cubic-bezier(0.32, 0.72, 0, 1)`.
-const CURVE: [(f32, f32); 2] = [(0.32, 0.72), (0.0, 1.0)];
-/// With fewer games than this, the row stops at its ends.
-const LOOP_FROM: usize = 3;
+use image::RgbaImage;
+use image::imageops::{self, FilterType};
+use tv_core::frame_stats::FrameStats;
+use tv_core::game::{Art, Button, Card, ToUi};
+use tv_ui::test_covers;
 
-/// The selected game and the movement towards it.
-#[derive(Clone, Debug)]
-pub struct Navigation {
-    count: usize,
-    from: f32,
-    to: f32,
-    started: Option<Duration>,
+/// Longest time of a frame at 60 Hz, in milliseconds.
+const BUDGET_MS: f32 = 16.6;
+/// Time to open the images, before anything is measured.
+const WARM_UP: Duration = Duration::from_secs(2);
+/// Time for the last movements to end.
+const SETTLE: Duration = Duration::from_secs(1);
+/// How long the screen is watched without movement.
+const STILL: Duration = Duration::from_secs(3);
+
+/// What was measured so far.
+pub struct Bench {
+    start: Instant,
+    duration: Duration,
+    pressed: Option<Instant>,
+    /// The last frame, if something was still moving after it.
+    last_frame: Option<Instant>,
+    frame_ms: Vec<f32>,
+    press_ms: Vec<f32>,
+    still_frames: u32,
 }
 
-impl Navigation {
-    pub fn new(count: usize) -> Self {
+impl Bench {
+    pub fn new(duration: Duration) -> Self {
         Self {
-            count,
-            from: 0.0,
-            to: 0.0,
-            started: None,
+            start: Instant::now(),
+            duration,
+            pressed: None,
+            last_frame: None,
+            frame_ms: Vec::new(),
+            press_ms: Vec::new(),
+            still_frames: 0,
         }
     }
 
-    /// Goes to the next game (1) or to the previous one (-1), from wherever the row is now.
-    pub fn press(&mut self, now: Duration, direction: i32) {
-        let mut to = self.to + direction as f32;
-        if self.count < LOOP_FROM {
-            to = to.clamp(0.0, self.count.saturating_sub(1) as f32);
-        }
-        if to != self.to {
-            self.from = self.position(now);
-            self.to = to;
-            self.started = Some(now);
-        }
+    /// Takes a press, with the moment when it was sent.
+    pub fn press(&mut self, sent: Instant) {
+        self.pressed.get_or_insert(sent);
     }
 
-    /// Where the row is. It keeps growing when it goes around, as the layout does the looping.
-    pub fn position(&self, now: Duration) -> f32 {
-        match self.progress(now) {
-            Some(progress) => self.from + (self.to - self.from) * ease(progress),
-            None => self.to,
+    pub fn before_frame(&mut self) {
+        let elapsed = self.start.elapsed();
+        if elapsed > WARM_UP + self.duration + SETTLE {
+            self.still_frames += 1;
+        } else if elapsed > WARM_UP {
+            let now = Instant::now();
+            let last = self.last_frame.replace(now);
+            self.frame_ms
+                .extend(last.map(|last| (now - last).as_secs_f32() * 1000.0));
         }
     }
 
-    pub fn is_moving(&self, now: Duration) -> bool {
-        self.progress(now).is_some()
+    /// `moving` tells whether another frame comes right after this one.
+    pub fn after_frame(&mut self, moving: bool) {
+        let pressed = self.pressed.take();
+        self.press_ms
+            .extend(pressed.map(|sent| sent.elapsed().as_secs_f32() * 1000.0));
+        if !moving {
+            self.last_frame = None;
+        }
     }
 
-    /// Index of the selected game, even before the row gets there.
-    pub fn selected(&self) -> usize {
-        (self.to as i64).rem_euclid(self.count.max(1) as i64) as usize
-    }
-
-    fn progress(&self, now: Duration) -> Option<f32> {
-        let elapsed = now.saturating_sub(self.started?);
-        (elapsed < MOVE).then(|| elapsed.as_secs_f32() / MOVE.as_secs_f32())
+    pub fn report(&self, games: usize) -> Option<String> {
+        let stats = FrameStats::new(&self.frame_ms)?;
+        let presses = FrameStats::new(&self.press_ms)?;
+        let slowest = self.press_ms.iter().copied().fold(0.0, f32::max);
+        let mut text = String::new();
+        let _ = write!(
+            text,
+            "games={games} frames={} p50={:.2} p99={:.2} within={:.4} press_ms={:.2} \
+             press_ms_max={slowest:.2} still={}",
+            self.frame_ms.len(),
+            stats.p50,
+            stats.p99,
+            stats.share_within(BUDGET_MS),
+            presses.p50,
+            self.still_frames,
+        );
+        Some(text)
     }
 }
 
-/// Value of the curve at a moment from 0 to 1.
-fn ease(moment: f32) -> f32 {
-    let bezier = |t: f32, a: f32, b: f32| {
-        let rest = 1.0 - t;
-        3.0 * rest * rest * t * a + 3.0 * rest * t * t * b + t * t * t
+/// Presses buttons from another thread, as the agent does, and then calls `end`. A single game
+/// cannot move, so it is opened and left instead.
+pub fn drive(
+    games: usize,
+    duration: Duration,
+    press: impl Fn(Button) + Send + 'static,
+    end: impl FnOnce() + Send + 'static,
+) {
+    let (buttons, pause) = match games {
+        1 => ([Button::A, Button::B], 900),
+        2 => ([Button::Right, Button::Left], 300),
+        _ => ([Button::Right, Button::Right], 300),
     };
-    let [(x1, y1), (x2, y2)] = CURVE;
-    let (mut low, mut high) = (0.0, 1.0);
-    for _ in 0..20 {
-        let middle = (low + high) / 2.0;
-        if bezier(middle, x1, x2) < moment {
-            low = middle
-        } else {
-            high = middle
+    thread::spawn(move || {
+        thread::sleep(WARM_UP);
+        let start = Instant::now();
+        while start.elapsed() < duration {
+            for button in buttons {
+                press(button);
+                thread::sleep(Duration::from_millis(pause));
+            }
         }
+        thread::sleep(SETTLE + STILL);
+        end();
+    });
+}
+
+/// Writes images of invented games to a temporary folder, removed when this is dropped.
+pub struct Files(PathBuf);
+
+impl Files {
+    pub fn new() -> Result<Self, Box<dyn Error>> {
+        let folder = std::env::temp_dir().join(format!("tv-bench-{}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        Ok(Self(folder))
     }
-    if moment <= 0.0 {
-        0.0
-    } else {
-        bezier((low + high) / 2.0, y1, y2)
+
+    pub fn games(&self, count: usize) -> Result<ToUi, Box<dyn Error>> {
+        let card = |(index, cover): (usize, RgbaImage)| {
+            let cover = image::DynamicImage::from(cover).into_rgb8();
+            let file = |name: &str| self.0.join(format!("{index}-{name}.jpg"));
+            let resize = |width, height| {
+                let part = imageops::crop_imm(&cover, 0, 200, 600, 338).to_image();
+                imageops::resize(&part, width, height, FilterType::Nearest)
+            };
+            let color = cover.get_pixel(30, 30).0;
+            let art = Art {
+                cover: Some(file("cover")),
+                background: Some(file("background")),
+                full: Some(file("full")),
+                color,
+            };
+            cover.save(file("cover"))?;
+            resize(960, 540).save(file("background"))?;
+            resize(2204, 1240).save(file("full"))?;
+            Ok(Card {
+                id: index.to_string(),
+                name: format!("Game {}", index + 1),
+                minutes: Some(600),
+                last_played: Some(1),
+                from_steam: true,
+                art,
+            })
+        };
+        let games = test_covers(count).into_iter().enumerate().map(card);
+        Ok(ToUi::Games(games.collect::<Result<_, Box<dyn Error>>>()?))
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    fn ms(value: u64) -> Duration {
-        Duration::from_millis(value)
-    }
-
-    #[test]
-    fn moves_one_game_in_380_ms() {
-        let mut navigation = Navigation::new(5);
-        navigation.press(ms(0), 1);
-        assert_eq!(navigation.position(ms(0)), 0.0);
-        assert!(navigation.is_moving(ms(379)));
-        assert_eq!(navigation.position(ms(380)), 1.0);
-        assert!(!navigation.is_moving(ms(380)));
-    }
-
-    #[test]
-    fn a_second_press_continues_from_where_it_is() {
-        let mut navigation = Navigation::new(5);
-        navigation.press(ms(0), 1);
-        let before = navigation.position(ms(100));
-        navigation.press(ms(100), 1);
-        assert!((navigation.position(ms(101)) - before).abs() < 0.01);
-        assert_eq!(navigation.position(ms(480)), 2.0);
-    }
-
-    #[test]
-    fn two_games_stop_at_the_end() {
-        let mut navigation = Navigation::new(2);
-        navigation.press(ms(0), 1);
-        navigation.press(ms(1000), 1);
-        assert_eq!(navigation.position(ms(2000)), 1.0);
-    }
-
-    #[test]
-    fn no_games_do_not_move() {
-        let mut navigation = Navigation::new(0);
-        navigation.press(ms(0), 1);
-        assert_eq!(navigation.position(ms(1000)), 0.0);
-        assert!(!navigation.is_moving(ms(1)));
+impl Drop for Files {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }

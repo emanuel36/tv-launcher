@@ -1008,11 +1008,11 @@ the user agrees. For session B, write the controller and the connection; for D, 
 | Id | Result | Evidence | Decision |
 |---|---|---|---|
 | A1 | pass | Windows 11 Pro 26H2, build 26300. Smart App Control off in the registry. GTX 1660 SUPER, 16 GB of RAM. Rust 1.101, Build Tools 2022 and Git installed; an unsigned "hello world" built on the PC ran | None |
-| A2 | partial | Both installed games and 228980 listed once, all with state 4. Not compared while updating | Proposed: skip 228980, as designed |
+| A2 | partial | Both installed games and 228980 listed once, all with state 4. The launcher lists each installed game once and leaves 228980 out; a game installed later showed in the next listing. Not compared while updating | Skip 228980, as designed. While a game updates: phase 4 |
 | A3 | partial | Local covers are 300x450 (some 600x900) and backgrounds 1920x620. The Steam servers have 600x900 and 3840x1240 for all 4 games installed on this PC | Proposed: download the 2x files; the cover is still enlarged 1.5 times at 4K, to judge in E2 |
 | A4 | partial | `Playtime` and `LastPlayed` found in localconfig.vdf. For one game its date was 3 days older than `LastPlayed` in the appmanifest | Proposed: hours from localconfig.vdf, date from the newest of the two files |
 | A5 | partial | The Start menu has no shortcut for the 2 games without a store; both are found in `C:\Games`. Ignoring installers, uninstallers and anti-cheat, the largest .exe is the game in both | Proposed: the folder search is essential, not an extra |
-| A6 | partial | Icons are really 256x256 and product names are exact. The Steam store has an exact name match, with 2x art, for both games. SteamGridDB not tested, as it needs a key | Proposed: search Steam first and make the SteamGridDB key optional |
+| A6 | partial | Icons are really 256x256 and product names are exact. Both games without a store get the exact name, cover and background from the Steam store. A game that is not found shows a card with a color and no name. SteamGridDB not tested, as it needs a key | Search Steam first and make the SteamGridDB key optional. Icons as covers: phase 6 |
 | A7 | | | |
 | B1 | partial | GameSir-vendor pad (VID 3537, PID 1098) on USB, very probably its 2.4 GHz dongle. Windows calls it "Xbox 360 Controller for Windows"; the real model is not exposed. Buttons not pressed yet | Proposed: show "Xbox controller". Model to be confirmed by the user |
 | B2 | fail | Same pad. XInput: wired, full. Windows.Gaming.Input: 1000 of 1000, which looks like a placeholder. No battery property in Windows | Proposed: treat XInput "wired" as "no battery information" and show only the icon. SDL would probably report a false 100% |
@@ -1034,19 +1034,19 @@ the user agrees. For session B, write the controller and the connection; for D, 
 | C7 | | | |
 | C8 | | | |
 | C9 | partial | Screen turns off after 5 minutes, sleep never, no screen saver file | Proposed: `SetThreadExecutionState` on each controller input is required |
-| D1 | | | |
-| D2 | partial | Fake windows, resident process. Game closed with another program in front: 10 of 10, only with a harmless key (`0xE8`) first, 0.3 s. Game still open: 10 of 10, only by minimizing it first, 0.3 s. Game closed with nothing else open: the launcher is already in front, so no method was needed (15 of 15). A process created after the click needs neither method | Use both methods from the agent. Never send the key while a game runs. Not tested: real games, launcher minimized, from the desktop (phase 3); after playing with only the controller (phase 4) |
-| D3 | partial | The end of a fake game is seen 1 s after its last process closes. Its copy started before it closed, so there was no gap; a gap is only covered by a unit test | Watch the processes inside the game folder. Repeat with real games in phases 3 and 4 |
-| D4 | | | |
+| D1 | partial | Split Fiction, opened twice with Steam already open: large window in front 4.8 s and 3.2 s after the key, by itself. Before it, the "Starting game" window of Steam takes the front for 1.5 to 3 s, over the opening screen and with the taskbar showing. Fake games: 34 of 34, including a small window first and B while it opens | The rules of the design work. To decide with the user: whether to hide the window of Steam. Not tested: Steam closed, a game with its own launcher, the user's other games (phase 4) |
+| D2 | partial | Fake windows, resident process. Game closed with another program in front: 10 of 10, only with a harmless key (`0xE8`) first, 0.3 s. Game still open: 10 of 10, only by minimizing it first, 0.3 s. Whole launcher with fake games: back in 34 of 34, in 10 ms or so if it was behind the game, about 6 s if minimized and 6.6 s if its process had ended. Split Fiction: in front as soon as the window of the game closed, 2 of 2 | Use both methods from the agent. Never send the key while a game runs. Keep the interface open behind the game. Not tested: from the desktop, the Xbox button, and after playing with only the controller (phase 4) |
+| D3 | partial | Split Fiction: processes gone about 2 s after it was asked to close, end confirmed 5 s later, no false end, 2 of 2. It has one process and no launcher of its own. Fake game whose small window gives way to another process: no false end, 5 of 5 | Watch the processes inside the game folder and wait 5 s. Repeat with games that have a launcher or anti-cheat in phase 4 |
+| D4 | partial | Fake game minimized, then Resume: back in front at its full size, 3 of 3 | Restore the window before giving it the front. Not tested: real games, and what they receive while the launcher is in front (phase 4) |
 | D5 | | | |
 | D6 | | | |
 | D7 | | | |
-| D8 | | | |
-| D9 | | | |
+| D8 | partial | A fake Steam with a window of its own in front: after 60 s the message came to the front in 0.3 s, and "Try again" opened the game, 1 of 1. No real case was caused, and Big Picture was not opened | To test in phase 4, without needing the user to click |
+| D9 | partial | Fake game in a folder without a store: opened, followed to its end and its time saved, 8 of 8. The saved time matches within 1 s. No real one was opened | To test the user's games in phase 4; programs like a browser in phase 6 |
 | D10 | | | |
 | D11 | | | |
-| E1 | partial | Slint 1.19 with wgpu 30, drawing at 3840x2160 on the 1080p monitor at 144 Hz, with 2, 3, 5 and 30 games: every frame within 16.6 ms, p99 of 7.2 ms at most, 1 frame drawn while still | Draw at full 4K. Not tested: the user's opinion of the look and movement, the time from press to motion and one game (phase 3); output to the TV (phase 5) |
-| E2 | | | |
+| E1 | partial | Slint 1.19 with wgpu 30, drawing at 3840x2160 on the 1080p monitor at 144 Hz. Whole main screen with 1, 3 and 30 games: at least 99.87% of frames within 16.6 ms, p99 of 7.4 ms at most, at most 17.4 ms from press to motion, 1 frame drawn while still | Draw at full 4K. Not tested: the user's opinion of the look and movement; output to the TV (phase 5) |
+| E2 | partial | Compared with the prototype in pictures: real art of the 3 installed games, a white cover, a game without art, and the art growing to the full screen, in three languages. Slint turns off its own animations when "Animation effects" is off in Windows, as on this PC | Animations follow a clock of the launcher. To confirm: the user's opinion. HDR and bands on the TV: phase 5 |
 | E3 | | | |
 | E4 | | | |
 | E5 | | | |

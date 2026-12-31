@@ -1,0 +1,174 @@
+//! Games, and the messages between the agent and the interface.
+
+use std::path::PathBuf;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+/// An installed game. Times are in Unix seconds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Game {
+    /// Safe to use as a file name, and the same on every start.
+    pub id: String,
+    pub name: String,
+    pub folder: PathBuf,
+    pub launch: Launch,
+    pub minutes: Option<u32>,
+    pub last_played: Option<u64>,
+}
+
+/// How a game is opened.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Launch {
+    /// By Steam, with the id of the game there.
+    Steam(u32),
+    Program(PathBuf),
+}
+
+/// What the interface needs to know about a game.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Card {
+    pub id: String,
+    pub name: String,
+    pub minutes: Option<u32>,
+    pub last_played: Option<u64>,
+    pub from_steam: bool,
+    pub art: Art,
+}
+
+/// Images of a game, as files that are ready to show.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Art {
+    pub cover: Option<PathBuf>,
+    /// Blurred and darkened, for behind the row.
+    pub background: Option<PathBuf>,
+    /// Fills the screen while the game opens.
+    pub full: Option<PathBuf>,
+    pub color: [u8; 3],
+}
+
+impl Default for Art {
+    fn default() -> Self {
+        Self {
+            cover: None,
+            background: None,
+            full: None,
+            color: [0x5a, 0x60, 0x70],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Button {
+    Left,
+    Right,
+    Up,
+    Down,
+    A,
+    B,
+}
+
+/// What happens to the game that was opened, by its id.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Status {
+    #[default]
+    Idle,
+    Opening(String),
+    /// It did not show a window in time, but it may still do so.
+    TimedOut(String),
+    Running(String),
+}
+
+/// From the agent to the interface.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ToUi {
+    Games(Vec<Card>),
+    Art {
+        id: String,
+        art: Art,
+    },
+    Status(Status),
+    /// The game with this id was closed.
+    Ended(String),
+    Press(Button),
+    /// Whether a controller is connected.
+    Controller(bool),
+    /// Asks the interface to put this window in front, which only the program in front may do.
+    Front(isize),
+}
+
+/// From the interface to the agent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum FromUi {
+    Ready,
+    Play(String),
+    BigPicture,
+    Exit,
+}
+
+/// Writes a message as a single line, with its line break.
+pub fn to_line(message: &impl Serialize) -> String {
+    // The only way for this to fail is a path that is not valid Unicode, and art has none.
+    let mut line = serde_json::to_string(message).expect("messages can be written");
+    line.push('\n');
+    line
+}
+
+/// Reads a line, or returns `None` if it is not a message.
+pub fn from_line<T: DeserializeOwned>(line: &str) -> Option<T> {
+    serde_json::from_str(line.trim()).ok()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_survive_the_trip() {
+        let art = Art {
+            cover: Some(r"C:\art\a.jpg".into()),
+            ..Art::default()
+        };
+        let card = Card {
+            id: "steam-1".into(),
+            name: "Two\nlines".into(),
+            minutes: Some(90),
+            last_played: None,
+            from_steam: true,
+            art: art.clone(),
+        };
+        let id = String::from("steam-1");
+        let to_ui = [
+            ToUi::Games(vec![card]),
+            ToUi::Art {
+                id: id.clone(),
+                art,
+            },
+            ToUi::Status(Status::Idle),
+            ToUi::Status(Status::Opening(id.clone())),
+            ToUi::Status(Status::TimedOut(id.clone())),
+            ToUi::Status(Status::Running(id.clone())),
+            ToUi::Ended(id.clone()),
+            ToUi::Press(Button::Left),
+            ToUi::Controller(true),
+            ToUi::Front(-5),
+        ];
+        for message in to_ui {
+            let line = to_line(&message);
+            assert_eq!(line.matches('\n').count(), 1);
+            assert_eq!(from_line(&line), Some(message));
+        }
+        for message in [
+            FromUi::Ready,
+            FromUi::Play(id),
+            FromUi::BigPicture,
+            FromUi::Exit,
+        ] {
+            assert_eq!(from_line(&to_line(&message)), Some(message));
+        }
+    }
+
+    #[test]
+    fn a_broken_line_is_ignored() {
+        assert_eq!(from_line::<ToUi>("{\"Pre"), None);
+    }
+}

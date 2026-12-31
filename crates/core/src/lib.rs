@@ -2,5 +2,14 @@
 
 pub mod carousel;
 pub mod frame_stats;
+pub mod game;
 pub mod game_watch;
 pub mod gesture;
+pub mod names;
+pub mod navigation;
+pub mod pad_input;
+pub mod session;
+pub mod steam;
+pub mod texts;
+pub mod transition;
+pub mod vdf;

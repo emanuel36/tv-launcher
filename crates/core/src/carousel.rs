@@ -9,7 +9,7 @@ pub const COVER_HEIGHT: f32 = 34.5;
 /// Covers on each side of the selected one.
 const NEIGHBORS: f32 = 4.0;
 /// With fewer games than this, the row has two ends instead of a loop.
-const LOOP_FROM: usize = 3;
+pub const LOOP_FROM: usize = 3;
 const ABOVE_CENTER: f32 = -3.0;
 const TURN: f32 = 48.0;
 
@@ -27,6 +27,8 @@ pub struct Placement {
     pub brightness: f32,
     /// Below 1 only while a cover enters or leaves at the ends of the row.
     pub alpha: f32,
+    /// 1 for the selected cover, down to 0 for its neighbors.
+    pub selected: f32,
 }
 
 /// Places the covers around `position`, the index of the selected game. It has a fraction while
@@ -77,8 +79,10 @@ fn place(game: usize, offset: f32, alpha: f32) -> Placement {
         rotation: -side * mix(0.0, TURN),
         brightness: mix(1.0, 0.62 - 0.08 * far),
         alpha,
+        selected: 1.0 - step,
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +110,7 @@ mod tests {
         near(p.scale, 1.0);
         near(p.rotation, 0.0);
         near(p.brightness, 1.0);
+        near(p.selected, 1.0);
     }
 
     #[test]
@@ -138,6 +143,7 @@ mod tests {
         let p = at(&layout(5, 0.5), 0);
         near(p.x, -11.25);
         near(p.scale, 0.905);
+        near(p.selected, 0.5);
         near(p.rotation, 24.0);
     }
 

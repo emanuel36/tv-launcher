@@ -1,0 +1,72 @@
+//! Small questions to Windows.
+
+use std::path::{Path, PathBuf};
+
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HANDLE};
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Shell::{
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::{HSTRING, PCWSTR, Result, w};
+
+/// The folder where Steam is, if it is installed.
+pub fn steam_folder() -> Option<PathBuf> {
+    let mut buffer = [0u16; 1024];
+    let mut bytes = size_of_val(&buffer) as u32;
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Valve\Steam"),
+            w!("SteamPath"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+    };
+    if result != ERROR_SUCCESS {
+        return None;
+    }
+    let text = String::from_utf16_lossy(&buffer[..bytes as usize / 2]);
+    // Steam writes it with the slashes of other systems.
+    let folder = PathBuf::from(text.trim_end_matches('\0').replace('/', r"\"));
+    folder.is_dir().then_some(folder)
+}
+
+/// Marks this as the only copy of the launcher until the program ends. Returns `None` if there is
+/// another one.
+pub fn only_copy() -> Option<HANDLE> {
+    let mutex = unsafe { CreateMutexW(None, false, w!(r"Local\TvLauncherAgent")) }.ok()?;
+    // Windows gives the same mutex to both, and only this tells them apart.
+    (unsafe { GetLastError() } != ERROR_ALREADY_EXISTS).then_some(mutex)
+}
+
+/// Opens a program in its own folder, as a double click does. Windows may ask for permission, and
+/// this only returns after the answer, so it needs a thread of its own.
+pub fn open_program(program: &Path) -> Result<()> {
+    let file = HSTRING::from(program);
+    let folder = HSTRING::from(program.parent().unwrap_or(Path::new("")));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        // Without windows of errors, as the launcher has its own message.
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpFile: PCWSTR(file.as_ptr()),
+        lpDirectory: PCWSTR(folder.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        // Some extensions of Windows need it. If it fails, most programs still open.
+        let ready = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let opened = ShellExecuteExW(&mut info);
+        if ready.is_ok() {
+            CoUninitialize();
+        }
+        opened
+    }
+}

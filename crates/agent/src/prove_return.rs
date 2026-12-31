@@ -66,7 +66,10 @@ pub fn bring_back(window: isize) -> Outcome<()> {
     let mut line = String::new();
     std::io::stdin().read_line(&mut line)?;
     let game_pids: Result<Vec<u32>, _> = line.split_whitespace().map(str::parse).collect();
-    println!("{:?}", bring_to_front(HWND(window as *mut _), &game_pids?));
+    println!(
+        "{:?}",
+        bring_to_front(HWND(window as *mut _), &game_pids?, &[])
+    );
     Ok(())
 }
 
