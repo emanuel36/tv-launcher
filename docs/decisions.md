@@ -167,3 +167,19 @@ Also on 2026-12-28, chosen by the user from the list of what was left:
 2. **A TV that already had the sound** before it was chosen does not count as the desk.
 3. **A settings file with an error** is told on the screen.
 4. **A change that could not be saved** is tried again every 10 s and when the launcher ends.
+
+## After using it
+
+Asked for on 2026-12-30, after using the installed launcher, and chosen from three drawings each:
+
+1. **Settings:** tabs at the top, changed with LB and RB, in place of the columns. The user did not
+   find the other categories by going down. Not chosen: columns that take the focus, and a first
+   page with the categories.
+2. **Way to the settings:** the hints of the main screen are always there, in place of a button with
+   a gear, which was offered first.
+3. **Icon:** a white controller on blue.
+4. **Tray:** Open, Settings, Choose games, Start with Windows and Quit. A left click opens.
+5. **Specs of the PC:** one line with the processor, the graphics card and the memory. The user did
+   not want live use or temperature. Not chosen: a list with icons, and a band with titles.
+6. **Games that always run as administrator:** the user had that turned off for two games, so that
+   Windows no longer asks each time.

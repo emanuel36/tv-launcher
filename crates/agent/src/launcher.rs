@@ -15,10 +15,11 @@ use std::time::Duration;
 use tv_core::battery::{Battery, Pad};
 use tv_core::call::{Front, Reaction, react};
 use tv_core::displays::Mode;
-use tv_core::game::{Button, FromUi, Game, Power, Status, ToUi, from_line, to_line};
+use tv_core::game::{Button, FromUi, Game, Power, Section, Status, ToUi, from_line, to_line};
 use tv_core::gesture::Gesture;
 use tv_core::pad_input::Sample;
 use tv_core::pads::{Pads, SLOTS};
+use tv_core::rows::Row;
 use tv_core::session::{Cover, Session};
 use tv_core::tv_session::Happened;
 use windows::Win32::Foundation::HWND;
@@ -41,6 +42,7 @@ use crate::signals::{self, Signal};
 use crate::startup::{self, Startup};
 use crate::store::{Offline, Online, Store};
 use crate::system;
+use crate::tray::{self, Choice, Look, Tray};
 use crate::tv::News;
 use crate::xinput::XInput;
 
@@ -113,6 +115,8 @@ enum Event {
     Opened(String, Option<i32>),
     /// The program was started once more.
     Signal(Signal),
+    /// The user chose something from the tray.
+    Tray(Choice),
     /// From the thread of the displays.
     Tv(News),
     /// Windows did not do this, with the code of the error.
@@ -124,6 +128,8 @@ struct Ui {
     number: u32,
     process: Child,
     input: ChildStdin,
+    /// It has asked for what to show.
+    is_ready: bool,
 }
 
 /// Runs the launcher until it gets the signal to quit. If it is already running, shows that one.
@@ -141,6 +147,8 @@ pub fn run(options: Options) -> Outcome<()> {
     signals::listen(move |signal| {
         let _ = sender.send(Event::Signal(signal));
     })?;
+    // Until everything is undone, as the launcher is there until then.
+    let _tray = launcher.show_in_tray();
     let opened = match launcher.options.background {
         true => {
             launcher.has_exited = true;
@@ -196,6 +204,8 @@ struct Launcher {
     has_exited: bool,
     /// The interface shows the menu of the running game once it is open.
     pauses: bool,
+    /// The screen that the user asked for, until the interface is there to show it.
+    section: Option<Section>,
     /// Times left to bring the interface to the front, and who wants it there.
     tries: u32,
     asked: Asked,
@@ -271,6 +281,7 @@ impl Launcher {
             restarts: Restarts::default(),
             has_exited: false,
             pauses: false,
+            section: None,
             tries: 0,
             asked: Asked::default(),
             minimized: Vec::new(),
@@ -389,6 +400,7 @@ impl Launcher {
             Event::Ui(number, message) if Some(number) == current => match message {
                 FromUi::Ready => {
                     self.log("ready");
+                    self.ui.iter_mut().for_each(|ui| ui.is_ready = true);
                     self.come_soon(self.asked);
                     self.send_settings();
                     self.shows_pads = false;
@@ -400,6 +412,9 @@ impl Launcher {
                     self.send_status();
                     if std::mem::take(&mut self.pauses) {
                         self.send(&ToUi::Paused);
+                    }
+                    if let Some(section) = self.section.take() {
+                        self.send(&ToUi::GoTo(section));
                     }
                 }
                 FromUi::Play(id) => self.open(&id),
@@ -450,8 +465,15 @@ impl Launcher {
                 return Ok(false);
             }
             Event::Tv(news) => self.hear_tv(news),
-            Event::Signal(Signal::Open) => self.show(),
-            Event::Signal(Signal::Quit) => {
+            Event::Signal(Signal::Open) | Event::Tray(Choice::Open) => self.show(),
+            Event::Tray(Choice::Settings) => self.show_section(Section::Settings),
+            Event::Tray(Choice::ChooseGames) => self.show_section(Section::ChooseGames),
+            Event::Tray(Choice::Startup) => {
+                self.set(Row::Startup, usize::from(self.startup.is_on()));
+                // The settings may be on the screen.
+                self.send_settings();
+            }
+            Event::Signal(Signal::Quit) | Event::Tray(Choice::Quit) => {
                 self.save_open_game();
                 return Ok(false);
             }
@@ -493,6 +515,22 @@ impl Launcher {
         Ok(true)
     }
 
+    /// Without the icon, the launcher works as before.
+    fn show_in_tray(&mut self) -> Option<Tray> {
+        let (file, startup) = (self.tv.file(), self.startup.clone());
+        let look = move || Look {
+            language: file.read().language.unwrap_or_else(system::language),
+            starts_with_windows: startup.is_on(),
+        };
+        let sender = self.sender.clone();
+        let tell = move |choice| _ = sender.send(Event::Tray(choice));
+        let tray = tray::start(look, tell);
+        if let Err(error) = &tray {
+            self.log(format!("no icon in the tray: {:?}", error.code()));
+        }
+        tray.ok()
+    }
+
     fn open_ui(&mut self) -> Outcome<()> {
         let program = std::env::current_exe()?.with_file_name("tv-ui.exe");
         let mut command = Command::new(program);
@@ -524,6 +562,7 @@ impl Launcher {
             number,
             process,
             input,
+            is_ready: false,
         });
         self.is_covering = false;
         self.log("interface opened");
@@ -754,10 +793,13 @@ impl Launcher {
         if is_running || matches!(status, Status::Stuck(..)) {
             self.session.forget_next();
         }
-        if self.ui.is_none() {
+        // Until it is ready, it hears of what the user wants with everything else.
+        if !self.ui.as_ref().is_some_and(|ui| ui.is_ready) {
             self.asked = Asked::ByUser;
             self.pauses = is_running;
-            if let Err(error) = self.open_ui() {
+            if self.ui.is_none()
+                && let Err(error) = self.open_ui()
+            {
                 self.log(format!("error: {error}"));
             }
             return;
@@ -765,7 +807,16 @@ impl Launcher {
         if is_running {
             self.send(&ToUi::Paused);
         }
+        if let Some(section) = self.section.take() {
+            self.send(&ToUi::GoTo(section));
+        }
         self.come(Asked::ByUser);
+    }
+
+    /// The same, on one of its screens.
+    fn show_section(&mut self, section: Section) {
+        self.section = Some(section);
+        self.show();
     }
 }
 

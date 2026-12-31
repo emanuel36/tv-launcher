@@ -23,6 +23,7 @@ export component MainWindow inherits Window {
     in property <string> name;
     in property <string> note;
     in property <string> clock;
+    in property <string> specs;
     in property <bool> controller;
     in property <int> battery;
     in property <float> home-presence: 1;
@@ -44,6 +45,7 @@ export component MainWindow inherits Window {
     in property <int> focused;
     in property <[string]> categories;
     in property <int> category;
+    in property <bool> on-tabs;
     in property <string> settings-title;
     in property <[SettingLine]> settings-lines;
     in property <string> settings-note;
@@ -120,6 +122,7 @@ export component MainWindow inherits Window {
     if root.screen == Screen.settings: Settings {
         categories: root.categories;
         category: root.category;
+        on-tabs: root.on-tabs;
         title: root.settings-title;
         lines: root.settings-lines;
         focused: root.focused;
@@ -183,6 +186,8 @@ export component MainWindow inherits Window {
     if root.screen == Screen.home || root.screen == Screen.menu || root.screen == Screen.settings
         || root.screen == Screen.pads: Status {
         clock: root.clock;
+        // A warning takes its place.
+        specs: root.screen == Screen.home && root.warning == "" ? root.specs : "";
         controller: root.controller;
         level: root.battery;
     }

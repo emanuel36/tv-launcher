@@ -16,3 +16,4 @@ slint = { version = "~1.19", features = ["renderer-femtovg-wgpu", "unstable-wgpu
 slint-build = "~1.19"
 ureq = { version = "~3.6", default-features = false, features = ["gzip", "native-tls"] }
 windows = "0.101"
+winresource = "0.1"

@@ -5,7 +5,7 @@ there, ready for the gamepad. It can also open by itself on the TV, and never do
 monitor unless you ask.
 
 > **Status:** the first version works, but was not tried on a real TV or with a real controller yet.
-> There is no download: build it yourself, as below. The images come from the prototype.
+> There is no download: build it yourself, as below. Most images come from the prototype.
 
 ![Main screen with the selected game in the center](docs/images/home.jpg)
 
@@ -15,6 +15,7 @@ monitor unless you ask.
 - **Puts one game in the center.** The others stay visible around it, whether you have two or forty.
 - **Finds games outside Steam too,** with their name and art filled in from the Steam store.
 - **Works entirely with a gamepad** that works as an Xbox controller.
+- **Stays in the tray,** with a menu to open it, go to the settings or end it.
 - **Shows controller stats:** battery, connection and stick drift.
 - **Gets the TV ready:** sound output, best refresh rate and HDR, then puts everything back.
 - **Comes back when you stop playing,** on the same game.
@@ -29,7 +30,7 @@ monitor unless you ask.
 
 | Settings | Opening a game |
 |---|---|
-| ![Settings in two columns](docs/images/settings.jpg) | ![Game art filling the screen](docs/images/launching.jpg) |
+| ![Settings with their categories as tabs](docs/images/settings.jpg) | ![Game art filling the screen](docs/images/launching.jpg) |
 | Everything can be changed from the couch. | The art fills the screen until the game appears. |
 
 ![Menu shown when returning to the launcher with a game running](docs/images/paused.jpg)
@@ -44,7 +45,7 @@ Go back to the launcher in the middle of a game to resume it, close it or see th
 | A | Play |
 | B | Sleep, shut down or exit |
 | X | Hide the game |
-| Menu | Settings |
+| Menu | Settings, where LB and RB change the category |
 | View | Controller details |
 | Xbox | Open the launcher, or go back to it during a game |
 | Menu + View for 1 second | The same, when the Xbox button is taken |
@@ -62,8 +63,9 @@ C:\tv-build\release\tv-launcher.exe --install
 ```
 
 It goes to `%LOCALAPPDATA%\Programs\TV Launcher`, gets a shortcut in the Start menu and starts with
-Windows, which the settings can turn off. Doing it again updates it. To remove it, use `--uninstall`
-in place of `--install`; your settings stay in `%APPDATA%\tv-launcher`.
+Windows, which the settings can turn off. Windows puts new icons of the tray behind the arrow next to
+the clock: drag it out to keep it in sight. Doing it again updates it. To remove it, use
+`--uninstall` in place of `--install`; your settings stay in `%APPDATA%\tv-launcher`.
 
 In Steam, under Settings, Controller, Show Advanced Settings, turn off "Guide button focuses Steam"
 so that the Xbox button opens the launcher.

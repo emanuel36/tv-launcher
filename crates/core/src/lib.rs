@@ -18,6 +18,7 @@ pub mod pads;
 pub mod rows;
 pub mod session;
 pub mod settings;
+pub mod specs;
 pub mod steam;
 pub mod texts;
 pub mod transition;

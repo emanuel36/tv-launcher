@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use tv_core::battery::Pad;
 use tv_core::carousel::LOOP_FROM;
 use tv_core::game::Button::{self, A, B, Left, Right, View as ViewButton, X};
-use tv_core::game::{Card, Found, FromUi, Status, Stuck, ToUi};
+use tv_core::game::{Card, Found, FromUi, Section, Status, Stuck, ToUi};
 use tv_core::labels::Label;
 use tv_core::rows::Row;
 use tv_core::settings::Settings;
@@ -40,6 +40,8 @@ pub enum View {
     /// The settings, or the displays, which have a title.
     Settings {
         category: Label,
+        /// The focus is on the tabs, and not on a line.
+        on_tabs: bool,
         title: Option<Label>,
         lines: Vec<Line>,
         focused: usize,
@@ -79,6 +81,7 @@ enum Place {
     },
     Settings {
         row: usize,
+        on_tabs: bool,
     },
     Displays {
         focused: usize,
@@ -183,6 +186,7 @@ impl Screens {
                     self.open_menu(Menu::Paused);
                 }
             }
+            ToUi::GoTo(section) => return self.go_to(section),
             ToUi::Pads(pads) => self.pads = pads,
             ToUi::Settings(settings) => {
                 (self.settings, self.has_settings) = (*settings, true);
@@ -210,6 +214,36 @@ impl Screens {
             ToUi::Press(_) | ToUi::Front(_) | ToUi::Call => {}
         }
         None
+    }
+
+    /// Opens a screen that the user asked for outside the interface.
+    fn go_to(&mut self, section: Section) -> Option<FromUi> {
+        // They are about a game that closes, and ask for an answer first.
+        let is_asking = matches!(
+            self.place,
+            Place::Closing
+                | Place::Menu {
+                    menu: Menu::NotClosed(_),
+                    ..
+                }
+        );
+        if is_asking {
+            return None;
+        }
+        let is_first = self.has_settings && !self.settings.is_set_up;
+        match section {
+            Section::Settings => {
+                // Whoever goes there knows the way to the grid.
+                let answer = is_first.then(|| self.finish_first_use()).flatten();
+                self.open_settings(Row::ALL[0]);
+                answer
+            }
+            Section::ChooseGames => {
+                self.from_first = is_first;
+                self.show_grid(None);
+                None
+            }
+        }
     }
 
     /// The Xbox button, or Menu and View, with the launcher in front.
@@ -261,7 +295,8 @@ impl Screens {
                 }
                 return answer;
             }
-            Place::Settings { row } => return self.press_settings(row, button),
+            Place::Settings { row, on_tabs: true } => self.press_tabs(row, button),
+            Place::Settings { row, .. } => return self.press_settings(row, button),
             Place::Displays { focused } => return self.press_displays(focused, button),
             Place::Choose(grid) => return self.press_choose(grid, button),
             Place::Searching => {
@@ -286,7 +321,7 @@ impl Screens {
             Place::Opening => self.current().map_or(View::Home, View::Opening),
             Place::Closing => self.current().map_or(View::Home, View::Closing),
             Place::Menu { menu, focused } => self.view_menu(menu, focused),
-            Place::Settings { row } => self.view_settings(row),
+            Place::Settings { row, on_tabs } => self.view_settings(row, on_tabs),
             Place::Displays { focused } => self.view_displays(focused),
             Place::Choose(grid) => self.view_choose(grid),
             Place::Searching => View::Searching,

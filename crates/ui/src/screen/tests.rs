@@ -1,5 +1,5 @@
 use tv_core::game::Button::{Down, L, R, Up, Y};
-use tv_core::game::{Art, Entry, Kind, Power};
+use tv_core::game::{Art, Entry, Kind, Power, Section};
 use tv_core::settings::Known;
 
 use super::*;
@@ -514,23 +514,82 @@ fn without_games_offers_to_choose() {
     assert_eq!(screens.view(), View::Home);
 }
 
+/// Whether the focus of the settings is on the tabs.
+#[track_caller]
+fn on_tabs(screens: &Screens) -> bool {
+    match screens.view() {
+        View::Settings { on_tabs, .. } => on_tabs,
+        other => panic!("{other:?} is not the settings"),
+    }
+}
+
 #[test]
-fn settings_cross_the_categories() {
+fn lb_and_rb_change_the_category() {
     let mut screens = chosen(3);
     press(&mut screens, &[Button::Menu]);
     let (category, lines, focused) = rows(&screens);
     assert_eq!((category, lines.len(), focused), (Label::Display, 4, 0));
-    press(&mut screens, &[Up, Down, Down, Down, Down]);
+    press(&mut screens, &[Down, Down, R]);
     let (category, lines, focused) = rows(&screens);
     assert_eq!((category, focused), (Label::Games, 0));
     assert_eq!(lines[1].value, Value::Opens(1));
-    press(&mut screens, &[Down; 30]);
-    assert_eq!((rows(&screens).0, rows(&screens).2), (Label::System, 2));
+    assert!(!on_tabs(&screens));
+    // It goes around, on both sides.
+    press(&mut screens, &[L, L]);
+    assert_eq!(rows(&screens).0, Label::System);
+    press(&mut screens, &[R]);
+    assert_eq!(rows(&screens).0, Label::Display);
     for close in [B, Button::Menu] {
         let mut screens = screens.clone();
         press(&mut screens, &[close]);
         assert_eq!(screens.view(), View::Home);
     }
+}
+
+#[test]
+fn up_from_the_first_row_goes_to_the_tabs() {
+    let mut screens = chosen(3);
+    press(&mut screens, &[Button::Menu, Down, Up]);
+    assert!(!on_tabs(&screens));
+    press(&mut screens, &[Up, Up]);
+    assert!(on_tabs(&screens));
+    // There they change the category, and not a value.
+    assert_eq!(press(&mut screens, &[Right]), None);
+    assert_eq!((rows(&screens).0, on_tabs(&screens)), (Label::Games, true));
+    assert_eq!(press(&mut screens, &[Left, Left]), None);
+    assert_eq!(rows(&screens).0, Label::System);
+    press(&mut screens, &[R]);
+    assert_eq!(
+        (rows(&screens).0, on_tabs(&screens)),
+        (Label::Display, true)
+    );
+    for enter in [Down, A] {
+        let mut screens = screens.clone();
+        assert_eq!(press(&mut screens, &[enter]), None);
+        assert_eq!((rows(&screens).2, on_tabs(&screens)), (0, false));
+    }
+    press(&mut screens, &[B]);
+    assert_eq!(screens.view(), View::Home);
+}
+
+#[test]
+fn down_stays_in_the_category() {
+    let mut screens = chosen(3);
+    press(&mut screens, &[Button::Menu]);
+    press(&mut screens, &[Down; 30]);
+    assert_eq!((rows(&screens).0, rows(&screens).2), (Label::Display, 3));
+    press(&mut screens, &[L]);
+    press(&mut screens, &[Down; 30]);
+    assert_eq!((rows(&screens).0, rows(&screens).2), (Label::System, 2));
+}
+
+#[test]
+fn the_tabs_leave_the_displays() {
+    let mut screens = chosen(3);
+    press(&mut screens, &[Button::Menu, A, R]);
+    assert_eq!((rows(&screens).0, rows(&screens).2), (Label::Games, 0));
+    press(&mut screens, &[L, A, L]);
+    assert_eq!(rows(&screens).0, Label::System);
 }
 
 #[test]
@@ -555,7 +614,7 @@ fn b_returns_to_the_row_it_came_from() {
     press(&mut screens, &[B]);
     assert_eq!((rows(&screens).0, rows(&screens).2), (Label::Display, 0));
     // Left opens nothing.
-    press(&mut screens, &[Down, Down, Down, Down, Down, Left]);
+    press(&mut screens, &[R, Down, Left]);
     assert_eq!(rows(&screens).2, 1);
     press(&mut screens, &[Right]);
     assert_eq!(grid(&screens).1, 3);
@@ -590,10 +649,7 @@ fn a_display_is_turned_on() {
 /// The grid with `count` found, opened from the settings.
 fn choosing(count: usize) -> Screens {
     let mut screens = chosen(count);
-    press(
-        &mut screens,
-        &[Button::Menu, Down, Down, Down, Down, Down, A],
-    );
+    press(&mut screens, &[Button::Menu, R, Down, A]);
     screens
 }
 
@@ -628,10 +684,7 @@ fn a_toggle_changes_the_count_at_once() {
 fn the_tabs_go_around() {
     let mut screens = chosen(0);
     screens.receive(ToUi::Found(vec![found("a", true), found("pc", false)]));
-    press(
-        &mut screens,
-        &[Button::Menu, Down, Down, Down, Down, Down, A],
-    );
+    press(&mut screens, &[Button::Menu, R, Down, A]);
     let show = |id: &str, is_shown| Some(FromUi::Show(id.into(), is_shown));
     for (button, tab, count) in [(R, 1, 1), (R, 2, 1), (R, 0, 2), (L, 2, 1)] {
         press(&mut screens, &[button]);
@@ -858,7 +911,7 @@ fn the_card_of_the_controller() {
 
 #[test]
 fn the_call_leaves_every_screen() {
-    let to_grid = [Button::Menu, Down, Down, Down, Down, Down, A];
+    let to_grid = [Button::Menu, R, Down, A];
     let with_last = |last: &[Button]| [&to_grid[..], last].concat();
     let ways = [
         vec![Button::Menu],
@@ -900,4 +953,64 @@ fn tells_of_lost_settings_until_the_user_acts() {
     assert!(screens.lost_settings());
     press(&mut screens, &[A]);
     assert!(!screens.lost_settings());
+}
+
+#[test]
+fn a_section_opens_from_anywhere_but_a_game_that_closes() {
+    let mut screens = chosen(3);
+    for buttons in [&[][..], &[B], &[Button::Menu, R, A], &[ViewButton]] {
+        press(&mut screens, buttons);
+        screens.receive(ToUi::GoTo(Section::Settings));
+        assert_eq!((rows(&screens).0, rows(&screens).2), (Label::Display, 0));
+        screens.receive(ToUi::GoTo(Section::ChooseGames));
+        assert_eq!(grid(&screens).1, 3);
+        // B goes back through the settings, as from there.
+        press(&mut screens, &[B]);
+        assert_eq!(rows(&screens).0, Label::Games);
+        press(&mut screens, &[B]);
+        assert_eq!(screens.view(), View::Home);
+    }
+    screens.receive(running("0"));
+    screens.receive(ToUi::GoTo(Section::Settings));
+    assert_eq!(rows(&screens).0, Label::Display);
+    // These are about what is happening to the game, and must be answered first.
+    let closing = Status::Closing("0".into());
+    let stuck = Status::Stuck("0".into(), Stuck::Frozen);
+    for status in [closing, stuck] {
+        screens.receive(ToUi::Status(status));
+        let before = screens.view();
+        screens.receive(ToUi::GoTo(Section::Settings));
+        assert_eq!(screens.view(), before);
+    }
+}
+
+#[test]
+fn a_section_answers_the_first_use() {
+    let mut screens = with(&["0"]);
+    screens.receive(ToUi::Settings(Box::default()));
+    screens.receive(ToUi::Found(vec![found("0", true), found("1", false)]));
+    assert_eq!(grid(&screens).1, 2);
+    let mut other = screens.clone();
+    // Done there is the end of the first use, as if it had opened by itself.
+    assert_eq!(screens.receive(ToUi::GoTo(Section::ChooseGames)), None);
+    assert_eq!(press(&mut screens, &[B]), Some(FromUi::SetUp));
+    assert_eq!(screens.view(), View::Home);
+    // Whoever goes to the settings knows the way, so it does not come later over another screen.
+    let answer = other.receive(ToUi::GoTo(Section::Settings));
+    assert_eq!(answer, Some(FromUi::SetUp));
+    assert_eq!(rows(&other).0, Label::Display);
+    press(&mut other, &[B]);
+    other.receive(ToUi::Found(vec![found("0", true)]));
+    assert_eq!(other.view(), View::Home);
+}
+
+#[test]
+fn a_section_opens_after_a_game_that_cannot_be_closed() {
+    let mut screens = chosen(1);
+    screens.receive(running("0"));
+    screens.receive(ToUi::Status(Status::Stuck("0".into(), Stuck::Denied)));
+    press(&mut screens, &[B]);
+    assert_eq!(screens.view(), View::Home);
+    screens.receive(ToUi::GoTo(Section::Settings));
+    assert_eq!(rows(&screens).0, Label::Display);
 }

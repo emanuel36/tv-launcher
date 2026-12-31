@@ -120,6 +120,11 @@ impl Tv {
         outcome
     }
 
+    /// Another way to the same file, for other threads.
+    pub fn file(&self) -> SettingsFile {
+        self.file.clone()
+    }
+
     /// The ids of the displays that are in use.
     pub fn connected(&self) -> Vec<String> {
         self.active.iter().map(|it| it.id.clone()).collect()

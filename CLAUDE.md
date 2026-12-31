@@ -17,9 +17,10 @@ The seven phases of `docs/superpowers/plans/2026-12-28-roadmap.md` are done: the
 installed games with their art, opens one, comes over it when called, closes it and changes to
 another. It opens by itself on the chosen displays, with their best picture and the sound there, and
 undoes it afterwards. The settings, choose games, add game and the card of the controllers are there
-too. Tried with fake games and with the user's four games, with a simulated controller and with the
-monitor as the TV. It sleeps, shuts down, starts with Windows and installs itself. The TV, the
-real controller, a real sleep and a real shutdown have not been tried with it.
+too, and so is an icon in the tray. Tried with fake games and with the user's four games, with a
+simulated controller and with the monitor as the TV. It sleeps, shuts down, starts with Windows and
+installs itself. The TV, the real controller, a real sleep and a real shutdown have not been tried
+with it.
 
 - `crates/core`: logic without Windows calls. `crates/agent`: background process. `crates/ui`:
   interface.
@@ -42,7 +43,8 @@ real controller, a real sleep and a real shutdown have not been tried with it.
   The case `awake` also changes the time to turn the screen off.
 - `tv-agent prove-screens --case <case> --runs <n> --log <file>`, in release, goes through the other
   screens with a simulated controller. The cases are `settings`, `choose`, `search`, `add`,
-  `first-use` and `hide`. It takes the screen, and `add` uses a letter of a drive for a moment.
+  `first-use`, `hide` and `tray`. It takes the screen, and `add` uses a letter of a drive for a
+  moment.
 - `tv-ui --bench <seconds> --games <n> --size 3840x2160 --log <file>`, in release, repeats the 4K
   measurement.
 - `tv-launcher.exe` is the launcher without a console. `--install` puts it on the PC of the user, so

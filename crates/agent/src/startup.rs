@@ -19,6 +19,7 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Where Windows keeps what the user turned off in its own settings.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
+#[derive(Clone)]
 pub struct Startup {
     name: String,
     command: String,

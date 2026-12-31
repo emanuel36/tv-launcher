@@ -11,7 +11,7 @@ use slint::{ComponentHandle, GraphicsAPI, PhysicalPosition, RenderingState, Time
 use tv_core::game::{Button, FromUi, ToUi, from_line, to_line};
 use tv_core::texts::Language;
 use tv_ui::images::{self, Opened};
-use tv_ui::system;
+use tv_ui::{specs, system};
 
 use crate::app::App;
 use crate::bench::{Bench, Files};
@@ -129,6 +129,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || app.borrow_mut().take_rest()
     });
     tick(app.clone());
+    // Windows may take a moment to tell, and the games do not wait for it.
+    std::thread::spawn({
+        let window = window.as_weak();
+        move || {
+            let specs = specs::read();
+            window.upgrade_in_event_loop(move |window| window.set_specs(specs.into()))
+        }
+    });
 
     let files = match options.bench {
         Some(duration) => {
