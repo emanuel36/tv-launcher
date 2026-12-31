@@ -89,6 +89,11 @@ pub enum Text {
     ChooseFromPc,
     ChooseGames,
     OpenSettings,
+    KeepPicture,
+    /// With the seconds that are left.
+    GoesBackIn(u32),
+    Undo,
+    Keep,
 }
 
 pub fn text(language: Language, text: &Text) -> String {
@@ -223,6 +228,18 @@ pub fn text(language: Language, text: &Text) -> String {
         ),
         Text::ChooseGames => ("Choose games", "Escolher jogos", "Elegir juegos"),
         Text::OpenSettings => ("Open settings", "Abrir configurações", "Abrir ajustes"),
+        Text::KeepPicture => (
+            "Is the picture good?",
+            "A imagem ficou boa?",
+            "¿Se ve bien la imagen?",
+        ),
+        Text::GoesBackIn(_) => (
+            "Without an answer, it goes back in {} s.",
+            "Sem resposta, ela volta como estava em {} s.",
+            "Sin respuesta, vuelve a como estaba en {} s.",
+        ),
+        Text::Undo => ("Go back", "Voltar como estava", "Volver a como estaba"),
+        Text::Keep => ("Keep it", "Manter assim", "Dejarla así"),
     };
     let written = language.pick(english, portuguese, spanish);
     match text {
@@ -236,6 +253,7 @@ pub fn text(language: Language, text: &Text) -> String {
         | Text::NotResponding(name)
         | Text::CannotClose(name)
         | Text::OpenMayLoseProgress(name) => written.replace("{}", name),
+        Text::GoesBackIn(seconds) => written.replace("{}", &seconds.to_string()),
         _ => written.to_owned(),
     }
 }

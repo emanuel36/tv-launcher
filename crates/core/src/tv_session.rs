@@ -58,6 +58,8 @@ struct Current {
     only_sound: bool,
     /// Since when the display is gone.
     gone: Option<Duration>,
+    /// The launcher does not open by itself on it.
+    by_hand: bool,
 }
 
 #[derive(Debug)]
@@ -82,6 +84,24 @@ impl TvSession {
             gone: None,
             current: None,
         }
+    }
+
+    /// Starts a session on a display where the launcher does not open by itself, as the user opened
+    /// it there and chose a picture for it. Nothing else changes on it.
+    pub fn start_by_hand(&mut self, id: &str) {
+        (self.waiting, self.has_exited) = (None, false);
+        self.current = Some(Current {
+            id: id.to_owned(),
+            opens: None,
+            only_sound: false,
+            gone: None,
+            by_hand: true,
+        });
+    }
+
+    /// Whether the session is on a display where the launcher does not open by itself.
+    pub fn is_by_hand(&self) -> bool {
+        self.current.as_ref().is_some_and(|current| current.by_hand)
     }
 
     /// The id of the display of the session, if there is one.
@@ -144,6 +164,7 @@ impl TvSession {
             opens: (!is_called && !input.is_game_open).then_some(now),
             only_sound: input.is_game_open,
             gone: None,
+            by_hand: false,
         });
         Some(Action::Apply {
             id,
@@ -156,15 +177,19 @@ impl Current {
     /// Returns what to do, and whether the session is over.
     fn update(&mut self, now: Duration, input: Input) -> (Vec<Action>, bool) {
         if input.active.as_ref() != Some(&self.id) {
-            if self.gone.is_some() && input.event == Some(Happened::Called) {
+            // Another one is where the launcher opens by itself.
+            let makes_way = self.by_hand && input.active.is_some();
+            if makes_way || self.gone.is_some() && input.event == Some(Happened::Called) {
                 // The user goes on without this display, so the launcher stays.
                 return (vec![Action::Undo], true);
             }
             let Some(gone) = self.gone else {
                 self.gone = Some(now);
-                return (vec![Action::Hide], false);
+                let hides = (!self.by_hand).then_some(Action::Hide);
+                return (hides.into_iter().collect(), false);
             };
             return match now.saturating_sub(gone) >= GONE {
+                true if self.by_hand => (vec![Action::Undo], true),
                 true => (vec![Action::Close, Action::Undo], true),
                 false => (Vec::new(), false),
             };
@@ -183,7 +208,7 @@ impl Current {
                 only_sound: false,
             });
         }
-        if is_back {
+        if is_back && !self.by_hand {
             actions.push(Action::ShowAgain);
         }
         let is_ready = |since: &mut Duration| {
@@ -475,6 +500,57 @@ mod tests {
         let mut play = Play::started();
         play.at(20.0, true, Some(Happened::Exit));
         assert_eq!(play.at(30.0, true, Some(Happened::Called)), [apply(false)]);
+    }
+
+    /// A session on another display than the TV, that started at 10 s.
+    fn by_hand() -> TvSession {
+        let mut session = TvSession::new(s(5.0));
+        session.start_by_hand("desk");
+        session
+    }
+
+    fn input(active: &str) -> Input {
+        Input {
+            active: (!active.is_empty()).then(|| active.to_owned()),
+            ..Input::default()
+        }
+    }
+
+    #[test]
+    fn a_session_by_hand_only_changes_the_picture() {
+        let mut session = by_hand();
+        assert_eq!(
+            (session.display(), session.is_by_hand()),
+            (Some("desk"), true)
+        );
+        assert_eq!(session.update(s(11.0), input("desk")), []);
+        assert!(!session.is_waiting());
+        // Its mode may make it blink, which does not move the launcher.
+        assert_eq!(session.update(s(20.0), input("")), []);
+        let apply = Action::Apply {
+            id: "desk".into(),
+            only_sound: false,
+        };
+        assert_eq!(session.update(s(22.0), input("desk")), [apply]);
+        // It is gone, and the launcher is still wanted on the display that is left.
+        assert_eq!(session.update(s(30.0), input("")), []);
+        assert_eq!(session.update(s(39.0), input("")), []);
+        assert_eq!(session.update(s(40.0), input("")), [Action::Undo]);
+        assert_eq!(session.display(), None);
+    }
+
+    #[test]
+    fn a_session_by_hand_ends_with_exit_or_for_a_tv() {
+        let exit = Input {
+            event: Some(Happened::Exit),
+            ..input("desk")
+        };
+        assert_eq!(by_hand().update(s(11.0), exit), [Action::Undo]);
+        let mut session = by_hand();
+        assert_eq!(session.update(s(11.0), input(TV)), [Action::Undo]);
+        assert_eq!(session.update(s(12.0), input(TV)), []);
+        assert_eq!(session.update(s(17.0), input(TV)), [apply(false)]);
+        assert!(!session.is_by_hand());
     }
 
     #[test]

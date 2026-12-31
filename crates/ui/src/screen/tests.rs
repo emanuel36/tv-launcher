@@ -1,4 +1,5 @@
 use tv_core::battery::Battery;
+use tv_core::displays::{Abilities, Mode, Picture};
 use tv_core::game::Button::{Down, L, R, Up, Y};
 use tv_core::game::{Art, Entry, Kind, Power, Section};
 use tv_core::settings::Known;
@@ -529,7 +530,7 @@ fn lb_and_rb_change_the_category() {
     let mut screens = chosen(3);
     press(&mut screens, &[Button::Menu]);
     let (category, lines, focused) = rows(&screens);
-    assert_eq!((category, lines.len(), focused), (Label::Display, 4, 0));
+    assert_eq!((category, lines.len(), focused), (Label::Display, 2, 0));
     press(&mut screens, &[Down, Down, R]);
     let (category, lines, focused) = rows(&screens);
     assert_eq!((category, focused), (Label::Games, 0));
@@ -578,7 +579,7 @@ fn down_stays_in_the_category() {
     let mut screens = chosen(3);
     press(&mut screens, &[Button::Menu]);
     press(&mut screens, &[Down; 30]);
-    assert_eq!((rows(&screens).0, rows(&screens).2), (Label::Display, 3));
+    assert_eq!((rows(&screens).0, rows(&screens).2), (Label::Display, 1));
     press(&mut screens, &[L]);
     press(&mut screens, &[Down; 30]);
     assert_eq!((rows(&screens).0, rows(&screens).2), (Label::System, 2));
@@ -623,28 +624,201 @@ fn b_returns_to_the_row_it_came_from() {
     assert_eq!((rows(&screens).0, rows(&screens).2), (Label::Games, 1));
 }
 
-#[test]
-fn a_display_is_turned_on() {
+/// Two known displays, `desk` and `tv`, with only the second one connected. It has HDR if `hdr`
+/// tells how it is, and the list is open.
+fn displays(hdr: Option<bool>) -> Screens {
     let mut screens = chosen(1);
     let known = |id: &str| Known {
         id: id.into(),
         name: id.to_uppercase(),
         auto: false,
+        picture: Picture::default(),
     };
     screens.receive(ToUi::Settings(Box::new(Settings {
         is_set_up: true,
         displays: vec![known("desk"), known("tv")],
         ..Settings::default()
     })));
-    screens.receive(ToUi::Connected(vec!["tv".into()]));
-    press(&mut screens, &[Button::Menu, A, Down, Down]);
-    let auto = |is_on| Some(FromUi::Auto("tv".into(), is_on));
-    assert_eq!(press(&mut screens, &[Left]), auto(true));
+    let mode = |width, height, hz| Mode { width, height, hz };
+    screens.receive(ToUi::Connected(vec![Abilities {
+        id: "tv".into(),
+        modes: vec![
+            mode(3840, 2160, 60),
+            mode(3840, 2160, 30),
+            mode(1920, 1080, 120),
+            mode(1920, 1080, 60),
+        ],
+        native: (3840, 2160),
+        own: mode(3840, 2160, 30),
+        now: mode(3840, 2160, 60),
+        hdr,
+    }]));
+    press(&mut screens, &[Button::Menu, A]);
+    screens
+}
+
+/// The title and the note of the settings.
+#[track_caller]
+fn around(screens: &Screens) -> (Option<Title>, Option<Label>) {
+    match screens.view() {
+        View::Settings { title, note, .. } => (title, note),
+        other => panic!("{other:?} is not the settings"),
+    }
+}
+
+fn values(screens: &Screens) -> Vec<Value> {
+    rows(screens).1.into_iter().map(|line| line.value).collect()
+}
+
+#[test]
+fn each_display_has_its_page() {
+    let mut screens = displays(Some(true));
     let (_, lines, focused) = rows(&screens);
-    assert_eq!((lines[0].note, focused), (None, 1));
+    assert_eq!((lines.len(), lines[0].note, focused), (2, None, 0));
     assert_eq!(lines[1].note, Some(Label::ConnectedNow));
-    assert_eq!(lines[1].value, Value::Label(Label::On));
-    assert_eq!(press(&mut screens, &[A]), auto(false));
+    assert_eq!(lines[1].value, Value::Display { opens_here: false });
+    assert_eq!(
+        around(&screens),
+        (Some(Title::Displays), Some(Label::NewDisplays))
+    );
+    // Left opens nothing, and there are only two.
+    assert_eq!(press(&mut screens, &[Down, Down, Left]), None);
+    assert_eq!(rows(&screens).2, 1);
+    press(&mut screens, &[A]);
+    let title = Title::Display {
+        name: "TV".into(),
+        now: Mode {
+            width: 3840,
+            height: 2160,
+            hz: 60,
+        },
+        has_hdr_on: true,
+    };
+    assert_eq!(around(&screens), (Some(title), Some(Label::OnlyWhileOpen)));
+    let automatic = [
+        // It does not open by itself there, so nothing changes.
+        Value::AutomaticSize(3840, 2160),
+        Value::AutomaticRate(30),
+        Value::Label(Label::Automatic),
+        Value::Label(Label::Off),
+    ];
+    assert_eq!(values(&screens), automatic);
+    let auto = |is_on| Some(FromUi::Auto("tv".into(), is_on));
+    assert_eq!(
+        press(&mut screens, &[Down, Down, Down, Down, A]),
+        auto(true)
+    );
+    assert_eq!(values(&screens)[1], Value::AutomaticRate(60));
+    assert_eq!(values(&screens)[2], Value::AutomaticHdr);
+    assert_eq!(press(&mut screens, &[Left]), auto(false));
+    press(&mut screens, &[B]);
+    assert_eq!(rows(&screens).2, 1);
+    press(&mut screens, &[B]);
+    assert_eq!((rows(&screens).0, rows(&screens).2), (Label::Display, 0));
+}
+
+#[test]
+fn a_picture_is_chosen_first_and_then_applied() {
+    let mut screens = displays(Some(false));
+    press(&mut screens, &[Down, A]);
+    // Nothing to apply yet.
+    assert_eq!(press(&mut screens, &[A]), None);
+    assert_eq!(press(&mut screens, &[Left]), None);
+    assert_eq!(values(&screens)[0], Value::Size(1920, 1080));
+    assert_eq!(around(&screens).1, Some(Label::PressToApply));
+    // The highest rate at that resolution, and then one of its own.
+    assert_eq!(values(&screens)[1], Value::AutomaticRate(120));
+    press(&mut screens, &[Down, Right, Right]);
+    assert_eq!(values(&screens)[1], Value::Rate(60));
+    press(&mut screens, &[Down, Right]);
+    assert_eq!(values(&screens)[2], Value::Label(Label::On));
+    let picture = Picture {
+        size: Some((1920, 1080)),
+        hz: Some(60),
+        hdr: Some(true),
+    };
+    let apply = Some(FromUi::Picture("tv".into(), picture));
+    assert_eq!(press(&mut screens.clone(), &[A]), apply);
+    // Without it, everything is as before.
+    press(&mut screens, &[B, A]);
+    assert_eq!(values(&screens)[0], Value::AutomaticSize(3840, 2160));
+    assert_eq!(around(&screens).1, Some(Label::OnlyWhileOpen));
+}
+
+#[test]
+fn a_rate_that_the_new_resolution_does_not_have_is_automatic_again() {
+    let mut screens = displays(None);
+    press(&mut screens, &[Down, A, Down, Right, Right]);
+    assert_eq!(values(&screens)[1], Value::Rate(30));
+    press(&mut screens, &[Up, Left]);
+    assert_eq!(values(&screens)[1], Value::AutomaticRate(120));
+    // The values wrap.
+    press(&mut screens, &[Right]);
+    assert_eq!(values(&screens)[0], Value::AutomaticSize(3840, 2160));
+    // Without HDR, there is nothing to choose.
+    assert_eq!(values(&screens)[2], Value::Fixed(Label::NoHdr));
+    press(&mut screens, &[Down, Down, Right]);
+    assert_eq!(around(&screens).1, Some(Label::OnlyWhileOpen));
+}
+
+#[test]
+fn a_display_that_is_not_there_only_has_the_automatic_start() {
+    let mut screens = displays(None);
+    press(&mut screens, &[A]);
+    assert_eq!(values(&screens), [Value::Label(Label::Off)]);
+    assert_eq!(around(&screens).1, Some(Label::ConnectToChoose));
+    let auto = Some(FromUi::Auto("desk".into(), true));
+    assert_eq!(press(&mut screens, &[A]), auto);
+    // One that a program streams is there, without modes.
+    let mut screens = displays(None);
+    press(&mut screens, &[Down, A, Down, Down, Down]);
+    screens.receive(ToUi::Connected(vec![Abilities {
+        id: "tv".into(),
+        ..Abilities::default()
+    }]));
+    assert_eq!((values(&screens).len(), rows(&screens).2), (1, 0));
+    assert_eq!(around(&screens).1, Some(Label::StreamedPicture));
+}
+
+#[test]
+fn the_new_picture_asks_and_goes_back_by_itself() {
+    let mut screens = displays(None);
+    press(&mut screens, &[Down, A, Left, A]);
+    screens.receive(ToUi::Trial(10));
+    let options = vec![Text::Undo, Text::Keep];
+    assert_eq!(menu(&screens), (Text::KeepPicture, options, 0));
+    press(&mut screens, &[Down]);
+    screens.receive(ToUi::Trial(9));
+    match screens.view() {
+        View::Menu { body, focused, .. } => {
+            assert_eq!((body, focused), (Some(Text::GoesBackIn(9)), 1));
+        }
+        other => panic!("{other:?} is not the question"),
+    }
+    let answer = |is_good| Some(FromUi::KeepPicture(is_good));
+    assert_eq!(press(&mut screens.clone(), &[A]), answer(true));
+    assert_eq!(press(&mut screens.clone(), &[Up, A]), answer(false));
+    // The Xbox button is no answer, and the tray waits for one.
+    let mut asked = screens.clone();
+    assert_eq!(asked.call(), None);
+    asked.receive(ToUi::GoTo(Section::ChooseGames));
+    assert_eq!(asked.view(), screens.view());
+    assert_eq!(press(&mut screens.clone(), &[B]), answer(false));
+    // Nobody answers.
+    screens.receive(ToUi::Trial(0));
+    assert_eq!(values(&screens)[0], Value::AutomaticSize(3840, 2160));
+    assert_eq!(rows(&screens).2, 0);
+}
+
+#[test]
+fn a_picture_that_was_refused_says_so_until_the_next_button() {
+    let mut screens = displays(None);
+    press(&mut screens, &[Down, A, Left, A]);
+    screens.receive(ToUi::PictureRefused);
+    assert_eq!(values(&screens)[0], Value::AutomaticSize(3840, 2160));
+    assert_eq!(around(&screens).1, Some(Label::PictureRefused));
+    press(&mut screens, &[Down]);
+    assert_eq!(around(&screens).1, Some(Label::OnlyWhileOpen));
 }
 
 /// The grid with `count` found, opened from the settings.

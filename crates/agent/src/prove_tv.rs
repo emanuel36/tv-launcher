@@ -164,6 +164,7 @@ fn run_once(case: Case, log: &Path, before: &State) -> Outcome<Vec<&'static str>
             id: tv.display.id.clone(),
             name: tv.display.name.clone(),
             auto: case != Case::Off,
+            ..Known::default()
         }],
         is_set_up: true,
         ..Settings::default()

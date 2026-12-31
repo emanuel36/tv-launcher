@@ -58,7 +58,7 @@ test page, vibration while navigating, screen saver, video on the selected game.
 ## Behavior
 
 **Known displays:** every display that is connected is added to a list in Settings, without asking
-anything. Each one has "Start automatically in full screen", off for new displays. With it on, the
+anything. Each one has "Open by itself on this display", off for new displays. With it on, the
 launcher opens by itself when that display connects. Virtual displays, such as those of streaming
 programs, are listed too, but picture and sound are never changed on them, as the streaming program
 takes care of both.
@@ -87,8 +87,9 @@ takes care of both.
   its own Xbox button option off. This is done once, with the user. **(proposal)**
 
 **TV session**
-- **Applies** only to displays that start automatically. On the others, the tap just opens the
-  launcher and changes nothing in Windows. **(proposal)**
+- **Applies** to displays where the launcher opens by itself. On the others, the tap just opens the
+  launcher, and only the picture that the user chose for that display changes, if there is one. See
+  `2026-12-30-picture-of-each-display-design.md`.
 - **Starts** when such a display becomes active, after the chosen delay, or when the launcher is
   opened on it. It opens on the last played game. The agent saves the current state, moves the sound
   to the TV, picks the highest refresh rate at the native resolution and turns HDR on. On the
@@ -247,10 +248,9 @@ category, and so do left and right on the tabs, which are above the first option
 through the options; left and right change the value, saved at once. The first value is the default unless noted.
 
 - **Display**
-  - Known displays: a list with "Start automatically in full screen" for each one, off by default
+  - Known displays: a list, where each one opens its page: resolution, refresh rate, HDR and
+    whether the launcher opens by itself on it, off by default
   - Delay before opening: none, 5 s (default), 10 s
-  - Best resolution and refresh rate: on, off
-  - HDR: on, off
 - **Games**
   - Steam: on, off
   - Choose games: opens the grid

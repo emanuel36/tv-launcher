@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use tv_core::battery::Pad;
 use tv_core::carousel::LOOP_FROM;
+use tv_core::displays::{Abilities, Picture};
 use tv_core::game::Button::{self, A, B, Left, Right, View as ViewButton, X};
 use tv_core::game::{Card, Found, FromUi, Section, Status, Stuck, ToUi};
 use tv_core::labels::Label;
@@ -23,7 +24,7 @@ pub use self::add::{Item, Seen};
 use self::choose::Grid;
 pub use self::choose::{COLUMNS, Tally};
 use self::menus::Menu;
-pub use self::settings::{Line, Value};
+pub use self::settings::{Line, Title, Value};
 
 /// What is on the screen. Games are given by their index.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,12 +38,14 @@ pub enum View {
         options: Vec<Text>,
         focused: usize,
     },
-    /// The settings, or the displays, which have a title.
+    /// The settings, or the screens that they open, which have a title.
     Settings {
         category: Label,
         /// The focus is on the tabs, and not on a line.
         on_tabs: bool,
-        title: Option<Label>,
+        title: Option<Title>,
+        /// Under the rows.
+        note: Option<Label>,
         lines: Vec<Line>,
         focused: usize,
     },
@@ -86,6 +89,11 @@ enum Place {
     Displays {
         focused: usize,
     },
+    /// The page of the display at this place of the list.
+    Display {
+        at: usize,
+        focused: usize,
+    },
     Choose(Grid),
     Searching,
     Add,
@@ -108,8 +116,16 @@ pub struct Screens {
     has_settings: bool,
     /// The user has not seen yet that the settings were lost.
     lost_settings: bool,
-    /// The ids of the displays that are connected.
-    connected: Vec<String>,
+    /// What each display that is connected can show.
+    connected: Vec<Abilities>,
+    /// The picture on the page of a display, which is only applied when the user says so.
+    draft: Picture,
+    /// The display and the row where it was.
+    applied: (usize, usize),
+    /// How long the new picture stays without an answer.
+    seconds: u32,
+    /// The display did not accept it, and the user has not pressed a button since.
+    is_refused: bool,
     /// Everything that can be shown. `None` until the agent sends it.
     found: Option<Vec<Found>>,
     tally: Option<Tally>,
@@ -196,7 +212,12 @@ impl Screens {
                 self.start_first_use();
             }
             ToUi::SettingsLost => self.lost_settings = true,
-            ToUi::Connected(ids) => self.connected = ids,
+            ToUi::Connected(displays) => self.connected = displays,
+            ToUi::Trial(seconds) => self.ask_picture(seconds),
+            ToUi::PictureRefused => {
+                self.forget_draft();
+                self.is_refused = true;
+            }
             ToUi::Found(found) => {
                 self.take_found(found);
                 self.start_first_use();
@@ -226,7 +247,7 @@ impl Screens {
             self.place,
             Place::Closing
                 | Place::Menu {
-                    menu: Menu::NotClosed(_),
+                    menu: Menu::NotClosed(_) | Menu::Picture,
                     ..
                 }
         );
@@ -256,7 +277,7 @@ impl Screens {
             | Place::Opening
             | Place::Closing
             | Place::Menu {
-                menu: Menu::NotClosed(Stuck::Frozen),
+                menu: Menu::NotClosed(Stuck::Frozen) | Menu::Picture,
                 ..
             } => None,
             Place::Menu {
@@ -277,6 +298,7 @@ impl Screens {
 
     /// Acts on a button and returns what the agent must do, if anything.
     pub fn press(&mut self, button: Button) -> Option<FromUi> {
+        self.is_refused = false;
         // Whoever only moves the focus may still be reading.
         self.lost_settings &= !matches!(button, A | B | X | Button::Menu | Button::View);
         match self.place() {
@@ -301,6 +323,7 @@ impl Screens {
             Place::Settings { row, on_tabs: true } => self.press_tabs(row, button),
             Place::Settings { row, .. } => return self.press_settings(row, button),
             Place::Displays { focused } => return self.press_displays(focused, button),
+            Place::Display { at, focused } => return self.press_display(at, focused, button),
             Place::Choose(grid) => return self.press_choose(grid, button),
             Place::Searching => {
                 if button == B {
@@ -326,6 +349,7 @@ impl Screens {
             Place::Menu { menu, focused } => self.view_menu(menu, focused),
             Place::Settings { row, on_tabs } => self.view_settings(row, on_tabs),
             Place::Displays { focused } => self.view_displays(focused),
+            Place::Display { at, focused } => self.view_display(at, focused),
             Place::Choose(grid) => self.view_choose(grid),
             Place::Searching => View::Searching,
             Place::Add => self.view_add(),
@@ -449,7 +473,9 @@ impl Screens {
             Status::Idle => {
                 let is_about_it = match self.place {
                     Place::Opening | Place::Closing => true,
-                    Place::Menu { menu, .. } => !matches!(menu, Menu::Power | Menu::Options),
+                    Place::Menu { menu, .. } => {
+                        !matches!(menu, Menu::Power | Menu::Options | Menu::Picture)
+                    }
                     _ => false,
                 };
                 if is_about_it {

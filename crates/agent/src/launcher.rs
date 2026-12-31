@@ -349,6 +349,7 @@ impl Launcher {
                     || self.current.is_some()
                     || self.power.is_some()
                     || self.opens_later
+                    || self.tv.is_trying()
                     || self.tv.session.is_waiting()
                 {
                     LOOK
@@ -385,6 +386,7 @@ impl Launcher {
             }
             self.was_in_front = in_front;
             self.follow_tv(None);
+            self.follow_trial();
             self.follow_mouse(in_front);
             self.read_pads(in_front);
             self.follow_power();
@@ -451,6 +453,8 @@ impl Launcher {
                 }
                 FromUi::Set(row, value) => self.set(row, value),
                 FromUi::Auto(id, is_on) => self.set_auto(&id, is_on),
+                FromUi::Picture(id, picture) => self.choose_picture(id, picture),
+                FromUi::KeepPicture(is_good) => self.keep_picture(is_good),
                 FromUi::Show(id, is_shown) => self.show_game(&id, is_shown),
                 FromUi::SetUp => self.change(|settings| settings.is_set_up = true),
                 FromUi::Search => self.find_games(true),
@@ -489,6 +493,7 @@ impl Launcher {
                 let ui = self.ui.take();
                 let code = ui.and_then(|mut ui| ui.process.wait().ok()?.code());
                 self.log(format!("interface closed by itself: {code:?}"));
+                self.end_trial();
                 // Without an error, the user closed its window, which is the same as Exit. While a
                 // game is open, it is needed again later. Windows may also be ending.
                 if code == Some(0) && self.current.is_none() && self.may_open() {

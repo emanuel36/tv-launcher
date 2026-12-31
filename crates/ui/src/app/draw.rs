@@ -6,13 +6,14 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use tv_core::battery::{Battery, Pad, warns};
+use tv_core::displays::Mode;
 use tv_core::game::{Button, Kind, Status};
 use tv_core::labels::Label;
 use tv_core::rows::Row;
 use tv_core::settings::Icons;
 use tv_core::texts::{Language, Text, new_found, shown, text};
 use tv_ui::images::{ClearPixels, Face, Request};
-use tv_ui::screen::{COLUMNS, Item, Line, Seen, Tally, Value, View};
+use tv_ui::screen::{COLUMNS, Item, Line, Seen, Tally, Title, Value, View};
 
 use super::App;
 use crate::{
@@ -138,6 +139,7 @@ impl App {
                 category,
                 on_tabs,
                 title,
+                note,
                 lines,
                 focused,
             } => {
@@ -145,9 +147,19 @@ impl App {
                 let at = categories.iter().position(|it| *it == category);
                 window.set_categories(model(categories.into_iter().map(say)));
                 window.set_category(at.unwrap_or(0) as i32);
-                window.set_settings_title(title.map(say).unwrap_or_default());
-                window.set_settings_note(match (title, category) {
-                    (Some(_), _) => say(Label::NewDisplays),
+                window.set_settings_title(match &title {
+                    Some(Title::Displays) => say(Label::KnownDisplays),
+                    Some(Title::Display { name, .. }) => name.as_str().into(),
+                    None => SharedString::default(),
+                });
+                window.set_settings_state(match title {
+                    Some(Title::Display {
+                        now, has_hdr_on, ..
+                    }) => state(now, has_hdr_on).into(),
+                    _ => SharedString::default(),
+                });
+                window.set_settings_note(match (note, category) {
+                    (Some(note), _) => say(note),
                     // Asked for by the license of Slint.
                     (None, Label::System) => "Made with Slint".into(),
                     _ => SharedString::default(),
@@ -406,16 +418,38 @@ fn hint(keys: &[&str], text: SharedString) -> Hint {
 }
 
 fn setting(line: &Line, say: Say) -> SettingLine {
-    let (value, opens) = match line.value {
-        Value::Label(label) => (say(label), false),
-        Value::Opens(count) => (count.to_string().into(), true),
+    let automatic = |label, text: String| format!("{} · {text}", say(label)).into();
+    let mode = Label::AutomaticMode;
+    let value = match line.value {
+        Value::Label(label) | Value::Fixed(label) => say(label),
+        Value::Opens(count) => count.to_string().into(),
+        Value::Display { opens_here: true } => say(Label::OpensHere),
+        Value::Display { opens_here: false } => SharedString::default(),
+        Value::AutomaticSize(width, height) => automatic(mode, format!("{width} × {height}")),
+        Value::AutomaticRate(hz) => automatic(mode, format!("{hz} Hz")),
+        Value::AutomaticHdr => automatic(Label::Automatic, say(Label::On).into()),
+        Value::Size(width, height) => format!("{width} × {height}").into(),
+        Value::Rate(hz) => format!("{hz} Hz").into(),
     };
+    let opens = matches!(line.value, Value::Opens(_) | Value::Display { .. });
     SettingLine {
         name: line.label.map_or_else(|| line.name.as_str().into(), say),
         note: line.note.map(say).unwrap_or_default(),
         value,
         opens,
+        fixed: matches!(line.value, Value::Fixed(_)),
     }
+}
+
+/// How a display is now, such as `4K, 60 Hz, HDR`, or nothing if it is not known.
+fn state(now: Mode, has_hdr_on: bool) -> String {
+    let size = match (now.width, now.height) {
+        (0, _) => return String::new(),
+        (3840, 2160) => "4K".to_owned(),
+        (width, height) => format!("{width} × {height}"),
+    };
+    let hdr = if has_hdr_on { ", HDR" } else { "" };
+    format!("{size}, {} Hz{hdr}", now.hz)
 }
 
 fn file(item: &Item, say: Say) -> FileLine {

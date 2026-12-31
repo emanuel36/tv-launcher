@@ -6,6 +6,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::battery::Pad;
+use crate::displays::{Abilities, Picture};
 use crate::rows::Row;
 use crate::settings::Settings;
 
@@ -150,8 +151,13 @@ pub enum ToUi {
     Settings(Box<Settings>),
     /// The file of the settings had an error, so they are those of a new launcher.
     SettingsLost,
-    /// The ids of the displays that are connected.
-    Connected(Vec<String>),
+    /// What each display that is connected can show.
+    Connected(Vec<Abilities>),
+    /// The new picture is there, and goes back in this many seconds if the user does not answer. 0
+    /// when it went back.
+    Trial(u32),
+    /// The display did not accept the new picture.
+    PictureRefused,
     /// Everything that can be shown. `Games` only has what is.
     Found(Vec<Found>),
     /// A search ended, with this many new things.
@@ -215,6 +221,10 @@ pub enum FromUi {
     Set(Row, usize),
     /// Whether to open by itself on the display with this id.
     Auto(String, bool),
+    /// Shows this picture on the display with this id, and asks whether it is good.
+    Picture(String, Picture),
+    /// The answer to that.
+    KeepPicture(bool),
     /// Whether the launcher shows this game.
     Show(String, bool),
     /// The user finished the first use.
@@ -244,6 +254,7 @@ pub fn from_line<T: DeserializeOwned>(line: &str) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::displays::Mode;
 
     #[test]
     fn messages_survive_the_trip() {
@@ -288,7 +299,14 @@ mod tests {
             },
             ToUi::Searched(2),
             ToUi::Settings(Box::default()),
-            ToUi::Connected(vec!["TV".into()]),
+            ToUi::Connected(vec![Abilities {
+                modes: vec![Mode::default()],
+                native: (1, 2),
+                hdr: Some(true),
+                ..Abilities::default()
+            }]),
+            ToUi::Trial(10),
+            ToUi::PictureRefused,
             ToUi::Art {
                 id: id.clone(),
                 art,
@@ -323,6 +341,14 @@ mod tests {
             FromUi::Exit,
             FromUi::Set(Row::Language, 2),
             FromUi::Auto("TV".into(), true),
+            FromUi::Picture(
+                "TV".into(),
+                Picture {
+                    size: Some((1, 2)),
+                    ..Picture::default()
+                },
+            ),
+            FromUi::KeepPicture(true),
             FromUi::Show("steam-1".into(), false),
             FromUi::SetUp,
             FromUi::Search,

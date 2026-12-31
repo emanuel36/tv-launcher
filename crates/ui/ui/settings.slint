@@ -8,6 +8,8 @@ export struct SettingLine {
     value: string,
     // It opens another screen, instead of changing here.
     opens: bool,
+    // There is nothing to choose.
+    fixed: bool,
 }
 
 component Arrow inherits Text {
@@ -57,7 +59,7 @@ component Row inherits Rectangle {
         if !root.line.opens: Arrow {
             vertical-alignment: center;
             text: "‹";
-            shown: root.focused;
+            shown: root.focused && !root.line.fixed;
             font-size: root.size;
         }
 
@@ -72,7 +74,7 @@ component Row inherits Rectangle {
         Arrow {
             vertical-alignment: center;
             text: "›";
-            shown: root.focused;
+            shown: root.focused && !root.line.fixed;
             font-size: root.size;
         }
     }
@@ -120,6 +122,8 @@ export component Settings inherits Rectangle {
     in property <int> category;
     in property <bool> on-tabs;
     in property <string> title;
+    // How the display of the title is now.
+    in property <string> state;
     in property <[SettingLine]> lines;
     in property <int> focused;
     in property <string> note;
@@ -163,15 +167,27 @@ export component Settings inherits Rectangle {
         alignment: start;
         spacing: 0.4 * root.u;
 
-        if root.title != "": VerticalLayout {
+        if root.title != "": HorizontalLayout {
             padding-left: 2 * root.u;
+            padding-right: 2 * root.u;
             padding-bottom: 1 * root.u;
+            spacing: 1.4 * root.u;
 
             Text {
                 text: root.title;
                 color: white;
                 font-size: 2.4 * Look.text * root.u;
                 font-weight: 700;
+                overflow: elide;
+                horizontal-stretch: 0;
+            }
+
+            Text {
+                vertical-alignment: center;
+                text: root.state;
+                color: #ffffffa0;
+                font-size: 1.6 * Look.text * root.u;
+                horizontal-stretch: 1;
             }
         }
 

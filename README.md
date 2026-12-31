@@ -18,6 +18,7 @@ monitor unless you ask.
 - **Stays in the tray,** with a menu to open it, go to the settings or end it.
 - **Shows controller stats:** battery, connection and stick drift.
 - **Gets the TV ready:** sound output, best refresh rate and HDR, then puts everything back.
+  Resolution, refresh rate and HDR can also be chosen for each display.
 - **Comes back when you stop playing,** on the same game.
 - **Speaks English, Portuguese and Spanish,** following your Windows language.
 

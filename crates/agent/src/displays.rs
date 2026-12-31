@@ -3,7 +3,7 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use tv_core::displays::{Display, Mode, best, id};
+use tv_core::displays::{Abilities, Display, Mode, id};
 use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_ADAPTER_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME,
     DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
@@ -21,7 +21,7 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Gdi::{
     CDS_FULLSCREEN, CDS_TEST, CDS_TYPE, ChangeDisplaySettingsExW, DEVMODEW, DISP_CHANGE_SUCCESSFUL,
     DM_DISPLAYFREQUENCY, DM_INTERLACED, DM_PELSHEIGHT, DM_PELSWIDTH, ENUM_CURRENT_SETTINGS,
-    ENUM_DISPLAY_SETTINGS_MODE, EnumDisplaySettingsW,
+    ENUM_DISPLAY_SETTINGS_MODE, ENUM_REGISTRY_SETTINGS, EnumDisplaySettingsW,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
@@ -122,19 +122,22 @@ fn screen(path: &DISPLAYCONFIG_PATH_INFO, modes: &[DISPLAYCONFIG_MODE_INFO]) -> 
     let id = id(about.edidManufactureId, about.edidProductCodeId, &name);
     let place = modes.get(unsafe { path.sourceInfo.Anonymous.modeInfoIdx } as usize);
     let place = place.map(|mode| unsafe { mode.Anonymous.sourceMode.position });
-    Some(Screen {
+    let mut screen = Screen {
         display: Display {
             // Some displays have no name.
             name: if name.is_empty() { id.clone() } else { name },
             id,
             position: place.map_or((0, 0), |place| (place.x, place.y)),
             is_virtual,
+            can: Abilities::default(),
         },
         path: text(&about.monitorDevicePath),
         gdi: HSTRING::from(text(&source.viewGdiDeviceName)),
         adapter,
         target,
-    })
+    };
+    screen.display.can = screen.abilities();
+    Some(screen)
 }
 
 impl Screen {
@@ -146,7 +149,30 @@ impl Screen {
         guid(&registry_text(&key, "ContainerID")?)
     }
 
-    pub fn modes(&self) -> Vec<Mode> {
+    fn abilities(&self) -> Abilities {
+        let id = self.display.id.clone();
+        // The program that streams it takes care of its picture.
+        if self.display.is_virtual {
+            return Abilities {
+                id,
+                ..Abilities::default()
+            };
+        }
+        let own = self.settings(ENUM_REGISTRY_SETTINGS).as_ref().map(simple);
+        let now = self.mode().or(own).unwrap_or_default();
+        let native = ask::<DISPLAYCONFIG_TARGET_PREFERRED_MODE>(self.adapter, self.target);
+        let own = own.unwrap_or(now);
+        Abilities {
+            id,
+            modes: self.modes(),
+            native: native.map_or((own.width, own.height), |it| (it.width, it.height)),
+            own,
+            now,
+            hdr: self.hdr(),
+        }
+    }
+
+    fn modes(&self) -> Vec<Mode> {
         let listed = (0..).map_while(|index| self.settings(ENUM_DISPLAY_SETTINGS_MODE(index)));
         listed
             .filter(|mode| mode.dmBitsPerPel == 32)
@@ -157,12 +183,6 @@ impl Screen {
 
     pub fn mode(&self) -> Option<Mode> {
         self.settings(ENUM_CURRENT_SETTINGS).as_ref().map(simple)
-    }
-
-    /// The highest rate at the native size.
-    pub fn best_mode(&self) -> Option<Mode> {
-        let native: DISPLAYCONFIG_TARGET_PREFERRED_MODE = ask(self.adapter, self.target)?;
-        best(&self.modes(), (native.width, native.height))
     }
 
     /// Changes the mode and returns whether it was another one. Windows goes back to the one that
@@ -389,6 +409,8 @@ fn subkeys(key: &str) -> Vec<String> {
 }
 #[cfg(test)]
 mod tests {
+    use tv_core::displays::Picture;
+
     use super::*;
 
     /// Runs on the real displays, and only reads.
@@ -399,9 +421,13 @@ mod tests {
             assert!(!screen.display.name.is_empty());
             assert!(screen.container().is_some(), "{}", screen.display.id);
             assert!(remembered().iter().any(|(id, _)| *id == screen.display.id));
-            if let Some(best) = screen.best_mode() {
-                assert!(screen.modes().contains(&best));
+            let can = &screen.display.can;
+            for is_auto in [true, false] {
+                let mode = can.mode_for(&Picture::default(), is_auto);
+                assert!(can.modes.contains(&mode), "{mode:?}");
             }
+            assert!(can.sizes().contains(&can.native));
+            assert!(!can.rates(can.native).is_empty());
         }
     }
 

@@ -9,6 +9,7 @@ use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
 
+use tv_core::displays::{Mode, Picture};
 use tv_core::gesture::{GUIDE, MENU};
 use tv_core::rows::Row;
 use tv_core::settings::Settings;
@@ -21,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetCursorPos, WM_CLO
 use windows::core::HSTRING;
 
 use crate::browse;
+use crate::displays;
 use crate::foreground::{Asked, bring_to_front, foreground, main_window, restore, size_on_screen};
 use crate::launcher::SETTINGS;
 use crate::processes::{pids_in_folder, real_path};
@@ -75,6 +77,9 @@ pub enum Case {
     Mouse,
     /// The window is closed as the taskbar does, and stays closed until the user calls.
     Close,
+    /// A picture is chosen for the only display, which goes back without an answer, stays with one,
+    /// and lasts as long as the launcher is there.
+    Picture,
 }
 
 impl Case {
@@ -89,6 +94,7 @@ impl Case {
             "tray" => Self::Tray,
             "mouse" => Self::Mouse,
             "close" => Self::Close,
+            "picture" => Self::Picture,
             _ => return None,
         })
     }
@@ -162,6 +168,7 @@ impl Proof {
             Case::Tray => self.use_tray(),
             Case::Mouse => self.move_mouse(),
             Case::Close => self.close_window(),
+            Case::Picture => self.choose_picture(),
         }
     }
 
@@ -175,14 +182,15 @@ impl Proof {
                 self.press(&[RB])?;
             }
             if row == Row::KnownDisplays {
-                self.press(&[A])?;
+                // The list, and the last row of the display.
+                self.press(&[A, A, DOWN, DOWN, DOWN, DOWN])?;
                 for is_on in [true, false] {
                     self.press(&[RIGHT])?;
                     self.expect("the automatic start of a display", move |settings| {
                         settings.displays.iter().any(|it| it.auto) == is_on
                     })?;
                 }
-                self.press(&[B])?;
+                self.press(&[B, B])?;
             }
             // The controller of the proof does not tell its battery, so this one is not there.
             if row == Row::BatteryWarning {
@@ -410,6 +418,67 @@ impl Proof {
         }
         self.press(&[GUIDE])?;
         self.wait_for_ui()
+    }
+
+    fn choose_picture(&mut self) -> Outcome<()> {
+        let screens = displays::active()?;
+        let [screen] = &screens[..] else {
+            return Err("this proof needs a single display".into());
+        };
+        let can = &screen.display.can;
+        let rates = can.rates((can.own.width, can.own.height));
+        // How often to go to the right from the automatic one.
+        let step = rates.iter().position(|hz| *hz != can.own.hz);
+        let step = step.ok_or("the display has a single rate")?;
+        let (own, new) = (
+            can.own,
+            Mode {
+                hz: rates[step],
+                ..can.own
+            },
+        );
+        let choose = [vec![RIGHT; step + 1], vec![A]].concat();
+        // The list, the display and its second row.
+        self.press(&[MENU, A, A, DOWN])?;
+        self.press(&choose)?;
+        self.expect_mode(new, "the new picture is there", SAVED)?;
+        sleep(Duration::from_secs(6));
+        self.expect_mode(new, "it waits for an answer", SAVED)?;
+        self.expect_mode(own, "it went back by itself", Duration::from_secs(8))?;
+        let is_as_before = |settings: &Settings| {
+            let mut known = settings.displays.iter();
+            known.all(|it| it.picture == Picture::default())
+        };
+        self.expect("nothing was saved", is_as_before)?;
+        self.press(&choose)?;
+        self.expect_mode(new, "the new picture is there again", SAVED)?;
+        // The question comes with it.
+        sleep(2 * ANSWER);
+        self.press(&[DOWN, A])?;
+        self.expect("it was saved", move |settings| {
+            settings
+                .displays
+                .iter()
+                .any(|it| it.picture.hz == Some(new.hz))
+        })?;
+        sleep(Duration::from_secs(11));
+        self.expect_mode(new, "it stays", SAVED)?;
+        // Out of the settings, and Exit in the end of the menu.
+        self.press(&[B, B, B, B, DOWN, DOWN, A])?;
+        self.expect_mode(own, "Windows has its own again", SAVED)?;
+        self.press(&[GUIDE])?;
+        self.wait_for_ui()?;
+        self.expect_mode(new, "it is back with the launcher", SAVED)?;
+        crate::signals::send(crate::signals::Signal::Quit);
+        self.expect_mode(own, "and gone with it", CLOSES)
+    }
+
+    fn expect_mode(&mut self, mode: Mode, what: &str, time: Duration) -> Outcome<()> {
+        let is_there = |_: &Stage| Ok(displays::active()?.iter().any(|it| it.mode() == Some(mode)));
+        if !self.stage.wait_until(time, is_there)? {
+            return Err(format!("not so: {what}").into());
+        }
+        self.stage.log(what)
     }
 
     fn window(&self) -> Outcome<HWND> {

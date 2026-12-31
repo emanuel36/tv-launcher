@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::displays::Display;
+use crate::displays::{Display, Picture};
 use crate::texts::Language;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,8 +40,6 @@ pub struct Settings {
     pub displays: Vec<Known>,
     /// How long to wait, after a display connects, before opening on it.
     pub delay_seconds: u32,
-    pub best_mode: bool,
-    pub hdr: bool,
     /// Moves the sound to the TV.
     pub sound: bool,
     /// Starts with Windows. Only Windows keeps it, so the one in the file means nothing.
@@ -68,13 +66,16 @@ pub struct Settings {
 }
 
 /// A display that was connected at least once.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Known {
     pub id: String,
     pub name: String,
     /// Whether the launcher opens by itself on it.
     #[serde(default)]
     pub auto: bool,
+    /// While the launcher is on it.
+    #[serde(default)]
+    pub picture: Picture,
 }
 
 impl Default for Settings {
@@ -82,8 +83,6 @@ impl Default for Settings {
         Self {
             displays: Vec::new(),
             delay_seconds: 5,
-            best_mode: true,
-            hdr: true,
             sound: true,
             startup: false,
             mouse: true,
@@ -111,6 +110,7 @@ impl Settings {
                 id: display.id.clone(),
                 name: display.name.clone(),
                 auto: false,
+                picture: Picture::default(),
             });
         }
         is_new
@@ -124,6 +124,12 @@ impl Settings {
     /// Whether the launcher opens by itself on this display.
     pub fn is_auto(&self, id: &str) -> bool {
         self.displays.iter().any(|it| it.id == id && it.auto)
+    }
+
+    /// The picture that the user wants on this display.
+    pub fn picture(&self, id: &str) -> Picture {
+        let known = self.displays.iter().find(|it| it.id == id);
+        known.map(|it| it.picture).unwrap_or_default()
     }
 }
 #[cfg(test)]
@@ -182,6 +188,15 @@ mod tests {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings, Settings::default());
         assert_eq!(settings.delay_seconds, 5);
-        assert!(settings.best_mode && settings.hdr && settings.sound && settings.mouse);
+        assert!(settings.sound && settings.mouse);
+    }
+
+    #[test]
+    fn a_file_from_before_the_pictures_is_read() {
+        let old = r#"{"best_mode":true,"hdr":true,"displays":[{"id":"a","name":"A","auto":true}]}"#;
+        let settings: Settings = serde_json::from_str(old).unwrap();
+        assert!(settings.is_auto("a"));
+        assert_eq!(settings.picture("a"), Picture::default());
+        assert_eq!(settings.picture("other"), Picture::default());
     }
 }

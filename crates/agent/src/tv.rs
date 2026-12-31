@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tv_core::displays::{Display, Mode};
+use tv_core::displays::{Display, Mode, Picture};
 use tv_core::settings::Settings;
 use tv_core::tv_session::{Before, HdrUndo};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -55,7 +55,7 @@ pub struct Options {
     pub before: PathBuf,
     /// Only for the proofs: hides every display while this file has a `0`.
     pub fake: Option<PathBuf>,
-    /// Only for the proofs: used instead of the best mode.
+    /// Only for the proofs: used instead of the best mode of a display.
     pub mode: Option<Mode>,
 }
 
@@ -64,6 +64,12 @@ pub enum Order {
     Apply {
         id: String,
         only_sound: bool,
+    },
+    /// Shows this picture on the display of the session, whatever is saved, and answers with
+    /// `Shown`. Starts a session if there is none.
+    Show {
+        id: String,
+        picture: Picture,
     },
     /// Undoes everything, and then answers.
     Undo(Sender<()>),
@@ -75,6 +81,8 @@ pub enum News {
     Displays(Vec<Display>),
     /// The picture is ready. The sound may come later.
     Ready,
+    /// The picture that was asked for, and what came out of it.
+    Shown(Picture, Shown),
     /// A line for the log.
     Note(String),
     /// Windows wants to end, and may still not do it.
@@ -85,6 +93,14 @@ pub enum News {
     Ending(Sender<()>),
     /// The PC slept and woke up.
     Woke,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// The display already was like that.
+    Same,
+    Other,
+    Refused,
 }
 
 enum Work {
@@ -181,6 +197,11 @@ struct Worker<T> {
 /// What was done to the display of the session.
 struct Session {
     id: String,
+    /// The launcher opens by itself on it. On the others, only a picture that the user chose for
+    /// them changes.
+    is_auto: bool,
+    /// The one that was asked for last. Without it, the one of the settings counts.
+    picture: Option<Picture>,
     has_mode: bool,
     has_hdr: bool,
     /// Until when to look for its sound output, and when to try again.
@@ -223,6 +244,7 @@ impl<T: Fn(News)> Worker<T> {
                 Ok(Work::Woke) => self.wake_up(),
                 Ok(Work::Pass(news)) => (self.tell)(news),
                 Ok(Work::Order(Order::Apply { id, only_sound })) => self.apply(id, only_sound),
+                Ok(Work::Order(Order::Show { id, picture })) => self.show(&id, picture),
                 Ok(Work::Order(Order::Undo(done))) => {
                     self.undo();
                     let _ = done.send(());
@@ -316,64 +338,123 @@ impl<T: Fn(News)> Worker<T> {
     }
 
     fn apply(&mut self, id: String, only_sound: bool) {
+        let screen = self.begin(&id);
+        if let Some(screen) = screen.filter(|_| !only_sound) {
+            self.apply_picture(&screen);
+        }
+        (self.tell)(News::Ready);
+    }
+
+    fn show(&mut self, id: &str, picture: Picture) {
+        let screen = self.begin(id);
+        if let Some(session) = &mut self.session {
+            session.picture = Some(picture);
+            session.has_hdr = false;
+        }
+        let shown = screen.map_or(Shown::Refused, |screen| self.apply_picture(&screen));
+        // Windows does not tell of every change.
+        self.settle.event(self.now());
+        (self.tell)(News::Shown(picture, shown));
+    }
+
+    /// Starts a session on a display, unless it is the one that there is, and returns the display
+    /// if it is connected.
+    fn begin(&mut self, id: &str) -> Option<Screen> {
         self.settings = self.options.settings.read();
         let now = self.now();
         let screen = self.screens.iter().find(|it| it.display.id == id).cloned();
-        // The program that streams it takes care of its picture and sound.
-        let is_virtual = screen.as_ref().is_some_and(|it| it.display.is_virtual);
         if self.session.as_ref().is_none_or(|session| session.id != id) {
-            let finds_sound = self.settings.sound && !is_virtual;
+            // The program that streams it takes care of its picture and sound.
+            let is_virtual = screen.as_ref().is_some_and(|it| it.display.is_virtual);
+            let is_auto = self.settings.is_auto(id);
+            let finds_sound = self.settings.sound && is_auto && !is_virtual;
             self.session = Some(Session {
-                id: id.clone(),
+                id: id.to_owned(),
+                is_auto,
+                picture: None,
                 has_mode: false,
                 has_hdr: false,
                 finding: finds_sound.then_some((now + FIND_SOUND, now)),
                 output: None,
             });
         }
-        if let Some(screen) = screen.filter(|_| !only_sound && !is_virtual) {
-            self.apply_mode(&screen);
-            self.apply_hdr(&screen);
-        }
-        (self.tell)(News::Ready);
+        screen
     }
 
-    fn apply_mode(&mut self, screen: &Screen) {
-        let best = self.options.mode.or_else(|| screen.best_mode());
-        let Some(mode) = best.filter(|_| self.settings.best_mode) else {
-            return;
+    /// Gives a display the picture that the user wants there.
+    fn apply_picture(&mut self, screen: &Screen) -> Shown {
+        let Some(session) = self.session.as_ref().filter(|_| !screen.display.is_virtual) else {
+            return Shown::Same;
         };
+        let saved = self.settings.picture(&session.id);
+        let picture = session.picture.unwrap_or(saved);
+        let is_auto = session.is_auto;
+        let outcomes = [
+            self.apply_mode(screen, &picture, is_auto),
+            self.apply_hdr(screen, &picture, is_auto),
+        ];
+        match outcomes {
+            _ if outcomes.contains(&Shown::Refused) => Shown::Refused,
+            _ if outcomes.contains(&Shown::Other) => Shown::Other,
+            _ => Shown::Same,
+        }
+    }
+
+    fn apply_mode(&mut self, screen: &Screen, picture: &Picture, is_auto: bool) -> Shown {
+        let can = &screen.display.can;
+        if can.modes.is_empty() {
+            return Shown::Same;
+        }
+        let is_best = is_auto && picture.size.is_none() && picture.hz.is_none();
+        let fake = self.options.mode.filter(|_| is_best);
+        let mode = fake.unwrap_or_else(|| can.mode_for(picture, is_auto));
         let start = Instant::now();
         match screen.set_mode(mode) {
-            Ok(false) => {}
+            Ok(false) => Shown::Same,
             Ok(true) => {
                 self.session.iter_mut().for_each(|it| it.has_mode = true);
                 let Mode { width, height, hz } = mode;
                 let took = start.elapsed().as_millis();
                 self.note(format!("mode {width}x{height}@{hz} in {took} ms"));
+                Shown::Other
             }
-            Err(error) => self.note(format!("mode: {}", error.message())),
+            Err(error) => {
+                self.note(format!("mode: {}", error.message()));
+                Shown::Refused
+            }
         }
     }
 
-    /// Once for each session, so that the user can turn it off.
-    fn apply_hdr(&mut self, screen: &Screen) {
+    /// Once for each session and each choice, so that the user can change it in Windows.
+    fn apply_hdr(&mut self, screen: &Screen, picture: &Picture, is_auto: bool) -> Shown {
         let is_done = |session: &mut Session| std::mem::replace(&mut session.has_hdr, true);
-        if !self.settings.hdr || self.session.as_mut().is_none_or(is_done) {
-            return;
+        if self.session.as_mut().is_none_or(is_done) {
+            return Shown::Same;
         }
-        if screen.hdr() != Some(false) {
-            return;
+        let Some(now) = screen.hdr() else {
+            return Shown::Same;
+        };
+        let id = &screen.display.id;
+        let before = self.before.hdr.get(id).copied().unwrap_or(now);
+        let wanted = picture.hdr.unwrap_or(is_auto || before);
+        if wanted == now {
+            return Shown::Same;
         }
-        self.before.start_hdr(&screen.display.id, false);
+        self.before.start_hdr(id, now);
         self.save();
         let start = Instant::now();
-        let outcome = screen.set_hdr(true);
+        let outcome = screen.set_hdr(wanted);
         let took = start.elapsed().as_millis();
-        self.note(match outcome {
-            Ok(()) => format!("HDR on in {took} ms"),
-            Err(error) => format!("HDR: {}", error.message()),
-        });
+        match outcome {
+            Ok(()) => {
+                self.note(format!("HDR is {wanted} in {took} ms"));
+                Shown::Other
+            }
+            Err(error) => {
+                self.note(format!("HDR: {}", error.message()));
+                Shown::Refused
+            }
+        }
     }
 
     /// Moves the sound to the display of the session, once its output is there.
@@ -428,7 +509,8 @@ impl<T: Fn(News)> Worker<T> {
             self.session.iter_mut().for_each(|it| it.output = None);
             return self.save();
         }
-        let Some(sound) = self.sound.as_ref().filter(|_| self.session.is_none()) else {
+        let is_on_tv = self.session.as_ref().is_some_and(|it| it.is_auto);
+        let Some(sound) = self.sound.as_ref().filter(|_| !is_on_tv) else {
             return;
         };
         let Some(current) = sound.default_output() else {

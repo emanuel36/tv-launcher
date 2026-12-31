@@ -4,9 +4,9 @@ use crate::texts::Language;
 
 /// Writes the enum and its texts together, so that none can be missing.
 macro_rules! labels {
-    ($($name:ident: $english:literal, $portuguese:literal, $spanish:literal;)*) => {
+    ($($(#[$about:meta])* $name:ident: $english:literal, $portuguese:literal, $spanish:literal;)*) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Label { $($name),* }
+        pub enum Label { $($(#[$about])* $name),* }
 
         impl Label {
             pub const ALL: &[Self] = &[$(Self::$name),*];
@@ -29,7 +29,8 @@ labels! {
 
     KnownDisplays: "Known displays", "Telas conhecidas", "Pantallas conocidas";
     Delay: "Delay before opening", "Espera antes de abrir", "Espera antes de abrir";
-    BestMode: "Best resolution and refresh rate", "Melhor resolução e Hz", "Mejor resolución y Hz";
+    Resolution: "Resolution", "Resolução", "Resolución";
+    RefreshRate: "Refresh rate", "Taxa de atualização", "Frecuencia de actualización";
     Hdr: "HDR", "HDR", "HDR";
     Steam: "Steam", "Steam", "Steam";
     ChooseGames: "Choose games", "Escolher jogos", "Elegir juegos";
@@ -54,6 +55,8 @@ labels! {
     ByName: "A to Z", "A a Z", "De la A a la Z";
     MostPlayed: "Most played", "Mais jogado", "Más jugado";
     Automatic: "Automatic", "Automático", "Automático";
+    /// Of the resolution and of the refresh rate.
+    AutomaticMode: "Automatic", "Automática", "Automática";
     Xbox: "Xbox", "Xbox", "Xbox";
     PlayStation: "PlayStation", "PlayStation", "PlayStation";
     At20: "At 20%", "Em 20%", "Al 20 %";
@@ -70,16 +73,33 @@ labels! {
     ToTheTv: "Switch to the TV", "Mudar para a TV", "Cambiar a la TV";
     AsItIs: "Leave as is", "Não mexer", "No cambiar";
 
-    StartsByItself: "Start automatically in full screen", "Iniciar automaticamente em tela cheia",
-        "Iniciar automáticamente en pantalla completa";
+    StartsByItself: "Open by itself on this display", "Abrir sozinho nesta tela",
+        "Abrirse solo en esta pantalla";
+    OpensHere: "Opens by itself", "Abre sozinho", "Se abre solo";
+    NoHdr: "Not on this display", "Esta tela não tem", "Esta pantalla no tiene";
+    PressToApply: "Press A to apply. If the picture is not good, it goes back by itself in 10 s.",
+        "Aperte A para aplicar. Se a imagem não ficar boa, ela volta sozinha em 10 s.",
+        "Pulsa A para aplicar. Si la imagen no se ve bien, vuelve sola en 10 s.";
+    PictureRefused: "The display did not accept it, so everything is as before.",
+        "A tela não aceitou, então tudo ficou como antes.",
+        "La pantalla no lo aceptó, así que todo sigue como antes.";
+    OnlyWhileOpen: "Windows goes back to its own settings when you leave the launcher.",
+        "Ao sair do launcher, o Windows volta para as configurações dele.",
+        "Al salir del launcher, Windows vuelve a sus propios ajustes.";
+    ConnectToChoose: "Connect this display to choose its picture.",
+        "Conecte esta tela para escolher a imagem dela.",
+        "Conecta esta pantalla para elegir su imagen.";
+    StreamedPicture: "The program that streams this display takes care of its picture.",
+        "O programa que transmite esta tela cuida da imagem dela.",
+        "El programa que transmite esta pantalla se encarga de su imagen.";
     ConnectedNow: "Connected now", "Conectada agora", "Conectada ahora";
     NewDisplays:
-        "New displays are added here, turned off. On any of them, a tap on the Xbox button opens \
-         the launcher.",
-        "Telas novas entram aqui desligadas. Em qualquer uma, um toque no botão Xbox abre o \
+        "New displays are added here by themselves. On any of them, a tap on the Xbox button \
+         opens the launcher.",
+        "Telas novas entram aqui sozinhas. Em qualquer uma, um toque no botão Xbox abre o \
          launcher.",
-        "Las pantallas nuevas se añaden aquí desactivadas. En cualquiera de ellas, un toque en el \
-         botón Xbox abre el launcher.";
+        "Las pantallas nuevas se añaden aquí solas. En cualquiera de ellas, un toque en el botón \
+         Xbox abre el launcher.";
 
     All: "All", "Todos", "Todos";
     Programs: "PC programs", "Programas do PC", "Programas del PC";

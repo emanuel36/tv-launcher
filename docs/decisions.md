@@ -195,3 +195,10 @@ Later on the same day, after more use:
    user.
 4. **Closing its window** from Windows is the same as Exit. It used to open again, as after an
    error.
+5. **Picture of each display:** resolution, refresh rate and HDR are chosen for each display, on a
+   page of its own, in place of the two options for all of them. This also replaces "Best mode and
+   HDR act at once". What was turned off there before counts as automatic now. Not chosen: rows in
+   the Display tab, and a Video tab with profiles.
+6. **New picture:** it is applied with A, and goes back in 10 s without an answer.
+7. **Specs of the PC:** three pills with icons, in place of the line. Not chosen: a card with the
+   name of the PC, and a band with large numbers.

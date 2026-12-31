@@ -4,7 +4,7 @@ use std::io;
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
-use tv_core::displays::Display;
+use tv_core::displays::{Abilities, Display, Picture};
 use tv_core::game::ToUi;
 use tv_core::mouse_away::MouseAway;
 use tv_core::settings::Settings;
@@ -14,12 +14,15 @@ use super::{Event, Launcher, Options, SETTINGS};
 use crate::foreground::{Asked, corner_of, fill_screen, foreground, is_full_screen, minimize};
 use crate::settings_file::{SettingsFile, Unsaved};
 use crate::system;
-use crate::tv::{self, News, Order};
+use crate::tv::{self, News, Order, Shown};
 
 /// How long to wait for everything to be undone before the program ends.
 const UNDO: Duration = Duration::from_secs(5);
 /// How often to try to save the settings again.
 const SAVE_AGAIN: Duration = Duration::from_secs(10);
+
+/// How long a new picture stays without an answer.
+const ANSWER: Duration = Duration::from_secs(10);
 
 /// How long the pointer does not count after the interface or the display changes.
 const POINTER: Duration = Duration::from_secs(2);
@@ -43,6 +46,18 @@ impl Awake {
     }
 }
 
+/// A new picture that the user has not said to be good yet.
+struct Trial {
+    id: String,
+    picture: Picture,
+    /// The one that is saved.
+    old: Picture,
+    /// When it goes back. `None` until it is on the display.
+    ends: Option<Duration>,
+    /// The seconds that the interface shows.
+    told: u32,
+}
+
 pub(super) struct Tv {
     pub orders: Sender<Order>,
     pub session: TvSession,
@@ -52,6 +67,7 @@ pub(super) struct Tv {
     /// When to try to save them again.
     next_save: Duration,
     active: Vec<Display>,
+    trial: Option<Trial>,
     mouse: MouseAway,
     /// The mouse minimized the interface, so any button brings it back.
     pub is_away: bool,
@@ -86,6 +102,7 @@ impl Tv {
             unsaved: Unsaved::default(),
             next_save: Duration::ZERO,
             active: Vec::new(),
+            trial: None,
             mouse: MouseAway::default(),
             is_away: false,
             was_in_front: false,
@@ -125,25 +142,42 @@ impl Tv {
         self.file.clone()
     }
 
-    /// The ids of the displays that are in use.
-    pub fn connected(&self) -> Vec<String> {
-        self.active.iter().map(|it| it.id.clone()).collect()
+    /// What the displays that are in use can show.
+    pub fn connected(&self) -> Vec<Abilities> {
+        self.active.iter().map(|it| it.can.clone()).collect()
+    }
+
+    /// Whether there is a new picture to follow.
+    pub fn is_trying(&self) -> bool {
+        self.trial.is_some()
     }
 
     /// The display of the launcher.
     pub fn chosen(&self) -> Option<&Display> {
-        chosen(&self.active, &self.settings, self.session.display())
+        let is_by_hand = self.session.is_by_hand();
+        chosen(
+            &self.active,
+            &self.settings,
+            self.session.display(),
+            is_by_hand,
+        )
     }
 }
 
-/// The display of the session, or the first one where the launcher opens by itself.
+/// The display of the session, or the first one where the launcher opens by itself, which comes
+/// before one where the user opened it.
 fn chosen<'a>(
     active: &'a [Display],
     settings: &Settings,
     session: Option<&str>,
+    is_by_hand: bool,
 ) -> Option<&'a Display> {
     let of_session = active.iter().find(|it| Some(it.id.as_str()) == session);
-    of_session.or_else(|| active.iter().find(|it| settings.is_auto(&it.id)))
+    let auto = active.iter().find(|it| settings.is_auto(&it.id));
+    match is_by_hand {
+        true => auto.or(of_session),
+        false => of_session.or(auto),
+    }
 }
 
 impl Launcher {
@@ -173,6 +207,10 @@ impl Launcher {
             News::Ready => {
                 self.follow_tv(Some(Happened::Ready));
                 self.fill_screen();
+            }
+            News::Shown(picture, shown) => {
+                self.fill_screen();
+                self.hear_shown(picture, shown);
             }
             News::Asked => {
                 self.log("Windows may end");
@@ -230,6 +268,9 @@ impl Launcher {
 
     /// Lets the session know what happened, or that time passed, and does what it decides.
     pub(super) fn follow_tv(&mut self, event: Option<Happened>) {
+        if event == Some(Happened::Called) {
+            self.start_by_hand();
+        }
         let input = Input {
             active: self.tv.chosen().map(|display| display.id.clone()),
             is_game_open: self.current.is_some(),
@@ -242,6 +283,9 @@ impl Launcher {
                     let _ = self.tv.orders.send(Order::Apply { id, only_sound });
                 }
                 Action::Undo => {
+                    if self.tv.trial.take().is_some() {
+                        self.send(&ToUi::Trial(0));
+                    }
                     let _ = self.tv.orders.send(Order::Undo(channel().0));
                 }
                 Action::Open => self.open_on_tv(),
@@ -261,6 +305,125 @@ impl Launcher {
                 }
                 Action::Close => self.close_ui(),
             }
+        }
+    }
+
+    /// The display where the interface is, or where it opens now.
+    fn here(&self) -> Option<&Display> {
+        let corner = self.ui_window().map(corner_of);
+        let at = |place| self.tv.active.iter().find(|it| Some(it.position) == place);
+        let of_session = self.tv.chosen();
+        // Windows puts the main one there.
+        of_session
+            .or_else(|| at(corner))
+            .or_else(|| at(Some((0, 0))))
+    }
+
+    /// The user opens the launcher on a display where it does not open by itself, but which may
+    /// have a picture of its own.
+    fn start_by_hand(&mut self) {
+        if self.current.is_some() || self.tv.chosen().is_some() {
+            return;
+        }
+        let ids = self.here().map(|display| display.id.clone());
+        let wants = |id: &String| self.tv.settings.picture(id) != Picture::default();
+        if let Some(id) = ids.filter(wants) {
+            self.log("the picture that was chosen for this display");
+            self.tv.session.start_by_hand(&id);
+            let _ = self.tv.orders.send(Order::Apply {
+                id,
+                only_sound: false,
+            });
+        }
+    }
+
+    /// Shows a picture that the user chose, if the interface is on that display, and otherwise
+    /// only saves it.
+    pub(super) fn choose_picture(&mut self, id: String, picture: Picture) {
+        self.log(format!("a picture was chosen: {picture:?}"));
+        let is_here = |here: &Display| here.id == id && !here.can.modes.is_empty();
+        if self.current.is_some() || !self.here().is_some_and(is_here) {
+            return self.save_picture(id, picture);
+        }
+        if self.tv.session.display().is_none() {
+            self.tv.session.start_by_hand(&id);
+        }
+        let _ = self.tv.orders.send(Order::Show {
+            id: id.clone(),
+            picture,
+        });
+        self.tv.trial = Some(Trial {
+            old: self.tv.settings.picture(&id),
+            id,
+            picture,
+            ends: None,
+            told: 0,
+        });
+    }
+
+    fn save_picture(&mut self, id: String, picture: Picture) {
+        self.change(move |settings| {
+            let known = settings.displays.iter_mut().find(|it| it.id == id);
+            known.into_iter().for_each(|it| it.picture = picture);
+        });
+        self.send_settings();
+    }
+
+    fn hear_shown(&mut self, picture: Picture, shown: Shown) {
+        let now = self.now();
+        let is_it = |trial: &&mut Trial| trial.picture == picture && trial.ends.is_none();
+        let Some(trial) = self.tv.trial.as_mut().filter(is_it) else {
+            return;
+        };
+        match shown {
+            Shown::Other => trial.ends = Some(now + ANSWER),
+            // There is nothing to ask.
+            Shown::Same => self.keep_picture(true),
+            Shown::Refused => {
+                self.end_trial();
+                self.send(&ToUi::PictureRefused);
+            }
+        }
+    }
+
+    /// The user said whether the new picture is good.
+    pub(super) fn keep_picture(&mut self, is_good: bool) {
+        self.log(format!("the new picture is good: {is_good}"));
+        if !is_good {
+            self.end_trial();
+        } else if let Some(trial) = self.tv.trial.take() {
+            self.save_picture(trial.id, trial.picture);
+        }
+    }
+
+    /// Puts back the picture that is saved.
+    pub(super) fn end_trial(&mut self) {
+        if let Some(Trial { id, old, .. }) = self.tv.trial.take() {
+            let _ = self.tv.orders.send(Order::Show { id, picture: old });
+            self.send(&ToUi::Trial(0));
+        }
+    }
+
+    /// Tells how long the new picture stays, and puts the old one back after that.
+    pub(super) fn follow_trial(&mut self) {
+        let now = self.now();
+        let Some(trial) = &mut self.tv.trial else {
+            return;
+        };
+        let Some(ends) = &mut trial.ends else {
+            return;
+        };
+        // Nobody can answer while the display is not back from its change.
+        if !self.tv.active.iter().any(|it| it.id == trial.id) {
+            *ends = now + ANSWER;
+        }
+        if now >= *ends {
+            self.log("no answer about the new picture");
+            return self.end_trial();
+        }
+        let left = (*ends - now).as_secs_f32().ceil() as u32;
+        if std::mem::replace(&mut trial.told, left) != left {
+            self.send(&ToUi::Trial(left));
         }
     }
 
@@ -348,6 +511,8 @@ impl Launcher {
         self.tv.is_away = false;
         (self.ui, self.release, self.tries) = (None, None, 0);
         (self.is_watched, self.is_covering) = (false, false);
+        // What follows undoes it.
+        self.tv.trial = None;
     }
 
     /// Leaves the displays and the sound as they were, before the program ends.
@@ -369,14 +534,13 @@ mod tests {
         let display = |id: &str| Display {
             id: id.into(),
             name: id.into(),
-            position: (0, 0),
-            is_virtual: false,
+            ..Display::default()
         };
         let active = [display("monitor"), display("tv"), display("other")];
         let mut settings = Settings::default();
         active.iter().for_each(|it| _ = settings.meet(it));
         let id = |settings: &Settings, session| {
-            chosen(&active, settings, session).map(|it| it.id.as_str())
+            chosen(&active, settings, session, false).map(|it| it.id.as_str())
         };
         settings
             .displays
@@ -385,9 +549,14 @@ mod tests {
         assert_eq!(id(&settings, None), Some("other"));
         // The user turned it off on the TV that shows the launcher.
         assert_eq!(id(&settings, Some("tv")), Some("tv"));
+        // It was opened there by hand, so the other one comes first.
+        let by_hand = chosen(&active, &settings, Some("monitor"), true);
+        assert_eq!(by_hand.map(|it| it.id.as_str()), Some("other"));
         settings.displays.iter_mut().for_each(|it| it.auto = false);
         assert_eq!(id(&settings, Some("tv")), Some("tv"));
         assert_eq!(id(&settings, None), None);
+        let by_hand = chosen(&active, &settings, Some("monitor"), true);
+        assert_eq!(by_hand.map(|it| it.id.as_str()), Some("monitor"));
         // It is not connected any more.
         assert_eq!(id(&settings, Some("gone")), None);
     }

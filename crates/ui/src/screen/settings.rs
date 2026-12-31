@@ -1,10 +1,12 @@
-//! The settings and the list of displays.
+//! The settings, the list of displays and the page of each one.
 
 use tv_core::battery::{Battery, Pad};
+use tv_core::displays::{Abilities, Mode, Picture};
 use tv_core::game::Button::{self, A, B, Down, L, Left, Menu, R, Right, Up};
 use tv_core::game::FromUi;
 use tv_core::labels::Label;
 use tv_core::rows::Row;
+use tv_core::settings::Known;
 
 use super::choose::Grid;
 use super::{Place, Screens, View};
@@ -24,6 +26,50 @@ pub enum Value {
     Label(Label),
     /// How many things there are on the screen that it opens.
     Opens(usize),
+    /// A display, which opens its page.
+    Display {
+        opens_here: bool,
+    },
+    /// What the automatic choice gives now.
+    AutomaticSize(u32, u32),
+    AutomaticRate(u32),
+    /// It turns HDR on.
+    AutomaticHdr,
+    Size(u32, u32),
+    Rate(u32),
+    /// There is nothing to choose.
+    Fixed(Label),
+}
+
+/// What is above the rows of the screens that the settings open.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Title {
+    Displays,
+    /// A display, and how it is now.
+    Display {
+        name: String,
+        /// Zeros if it is not known.
+        now: Mode,
+        has_hdr_on: bool,
+    },
+}
+
+/// A row of the page of a display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Size,
+    Rate,
+    Hdr,
+    Auto,
+}
+
+/// The value before or after this one, where automatic comes first and the ends meet.
+fn step<T: Copy + PartialEq>(values: &[T], value: Option<T>, forward: bool) -> Option<T> {
+    let at = value.and_then(|value| values.iter().position(|it| *it == value));
+    let count = values.len() + 1;
+    let at = at.map_or(0, |at| at + 1);
+    let next = (at + if forward { 1 } else { count - 1 }) % count;
+    next.checked_sub(1).map(|next| values[next])
 }
 
 impl Screens {
@@ -135,6 +181,7 @@ impl Screens {
             category,
             on_tabs,
             title: None,
+            note: None,
             lines: rows.iter().map(|(_, row)| line(**row)).collect(),
             focused: rows.iter().position(|(at, _)| *at == row).unwrap_or(0),
         }
@@ -156,10 +203,13 @@ impl Screens {
             L | R => self.change_tab(Label::Display, button, false),
             B => self.open_settings(Row::KnownDisplays),
             Menu => self.place = Place::Home,
-            Left | Right | A => {
-                let display = self.settings.displays.get_mut(focused)?;
-                display.auto = !display.auto;
-                return Some(FromUi::Auto(display.id.clone(), display.auto));
+            Right | A => {
+                let display = self.settings.displays.get(focused)?;
+                self.draft = display.picture;
+                self.place = Place::Display {
+                    at: focused,
+                    focused: 0,
+                };
             }
             _ => {}
         }
@@ -171,18 +221,191 @@ impl Screens {
         let line = displays.map(|display| Line {
             name: display.name.clone(),
             label: None,
-            note: self
-                .connected
-                .contains(&display.id)
-                .then_some(Label::ConnectedNow),
-            value: Value::Label(if display.auto { Label::On } else { Label::Off }),
+            note: self.abilities(display).map(|_| Label::ConnectedNow),
+            value: Value::Display {
+                opens_here: display.auto,
+            },
         });
         View::Settings {
             category: Label::Display,
             on_tabs: false,
-            title: Some(Label::StartsByItself),
+            title: Some(Title::Displays),
+            note: Some(Label::NewDisplays),
             lines: line.collect(),
             focused,
         }
+    }
+
+    /// What a display can show, if it is connected.
+    fn abilities(&self, display: &Known) -> Option<&Abilities> {
+        self.connected.iter().find(|it| it.id == display.id)
+    }
+
+    /// The rows of the page of a display. Its picture can only be chosen while its modes are known.
+    fn parts(&self, display: &Known) -> &'static [Part] {
+        match self.abilities(display) {
+            Some(can) if !can.modes.is_empty() => &[Part::Size, Part::Rate, Part::Hdr, Part::Auto],
+            _ => &[Part::Auto],
+        }
+    }
+
+    pub(super) fn press_display(
+        &mut self,
+        at: usize,
+        focused: usize,
+        button: Button,
+    ) -> Option<FromUi> {
+        let display = self.settings.displays.get(at)?;
+        let parts = self.parts(display);
+        let last = parts.len() - 1;
+        let focused = focused.min(last);
+        let go = |focused| Place::Display { at, focused };
+        match button {
+            Up => self.place = go(focused.saturating_sub(1)),
+            Down => self.place = go((focused + 1).min(last)),
+            L | R => self.change_tab(Label::Display, button, false),
+            B => self.place = Place::Displays { focused: at },
+            Menu => self.place = Place::Home,
+            Left | Right | A if parts[focused] == Part::Auto => {
+                let display = &mut self.settings.displays[at];
+                display.auto = !display.auto;
+                return Some(FromUi::Auto(display.id.clone(), display.auto));
+            }
+            A if self.draft != display.picture => {
+                self.applied = (at, focused);
+                return Some(FromUi::Picture(display.id.clone(), self.draft));
+            }
+            Left | Right => {
+                let can = self.abilities(display)?;
+                self.draft = change(self.draft, can, display.auto, parts[focused], button);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    pub(super) fn view_display(&self, at: usize, focused: usize) -> View {
+        let Some(display) = self.settings.displays.get(at) else {
+            return View::Home;
+        };
+        let can = self.abilities(display);
+        let parts = self.parts(display);
+        let is_known = parts.len() > 1;
+        let unknown = Abilities::default();
+        let note = match can {
+            _ if self.is_refused => Label::PictureRefused,
+            None => Label::ConnectToChoose,
+            Some(_) if !is_known => Label::StreamedPicture,
+            Some(_) if self.draft != display.picture => Label::PressToApply,
+            Some(_) => Label::OnlyWhileOpen,
+        };
+        let line = |part: &Part| {
+            let label = match part {
+                Part::Size => Label::Resolution,
+                Part::Rate => Label::RefreshRate,
+                Part::Hdr => Label::Hdr,
+                Part::Auto => Label::StartsByItself,
+            };
+            Line {
+                name: String::new(),
+                label: Some(label),
+                note: None,
+                value: value_of(*part, &self.draft, can.unwrap_or(&unknown), display.auto),
+            }
+        };
+        View::Settings {
+            category: Label::Display,
+            on_tabs: false,
+            title: Some(Title::Display {
+                name: display.name.clone(),
+                now: can.map(|can| can.now).unwrap_or_default(),
+                has_hdr_on: can.is_some_and(|can| can.hdr == Some(true)),
+            }),
+            note: Some(note),
+            lines: parts.iter().map(line).collect(),
+            focused: focused.min(parts.len() - 1),
+        }
+    }
+
+    /// Asks about the new picture, or tells how much time is left. Without any, it went back.
+    pub(super) fn ask_picture(&mut self, seconds: u32) {
+        self.seconds = seconds;
+        let is_asking = matches!(
+            self.place,
+            Place::Menu {
+                menu: super::menus::Menu::Picture,
+                ..
+            }
+        );
+        match seconds {
+            0 if is_asking => self.leave_picture(),
+            0 => self.forget_draft(),
+            _ if is_asking => {}
+            _ => self.open_menu(super::menus::Menu::Picture),
+        }
+    }
+
+    /// Back to the page of the display, as it is saved.
+    pub(super) fn leave_picture(&mut self) {
+        let (at, focused) = self.applied;
+        self.place = Place::Display { at, focused };
+        self.forget_draft();
+    }
+
+    /// The picture that was asked for is not there.
+    pub(super) fn forget_draft(&mut self) {
+        let display = self.settings.displays.get(self.applied.0);
+        self.draft = display.map(|display| display.picture).unwrap_or_default();
+    }
+
+    /// The new picture is good, and the agent saves it.
+    pub(super) fn keep_picture(&mut self) {
+        let draft = self.draft;
+        let display = self.settings.displays.get_mut(self.applied.0);
+        display.into_iter().for_each(|it| it.picture = draft);
+        self.leave_picture();
+    }
+}
+
+/// Goes to the value before or after the one of a row.
+fn change(draft: Picture, can: &Abilities, is_auto: bool, part: Part, button: Button) -> Picture {
+    let forward = button == Right;
+    let mut new = draft;
+    match part {
+        Part::Size => new.size = step(&can.sizes(), draft.size, forward),
+        Part::Rate => new.hz = step(&rates(&draft, can, is_auto), draft.hz, forward),
+        Part::Hdr if can.hdr.is_some() => new.hdr = step(&[true, false], draft.hdr, forward),
+        Part::Hdr | Part::Auto => {}
+    }
+    // Another resolution may not have it.
+    new.hz = new.hz.filter(|hz| rates(&new, can, is_auto).contains(hz));
+    new
+}
+
+/// The refresh rates at the resolution that a picture has.
+fn rates(picture: &Picture, can: &Abilities, is_auto: bool) -> Vec<u32> {
+    let mode = can.mode_for(picture, is_auto);
+    can.rates((mode.width, mode.height))
+}
+
+fn value_of(part: Part, picture: &Picture, can: &Abilities, is_auto: bool) -> Value {
+    let mode = can.mode_for(picture, is_auto);
+    match part {
+        Part::Size => match picture.size {
+            Some(_) => Value::Size(mode.width, mode.height),
+            None => Value::AutomaticSize(mode.width, mode.height),
+        },
+        Part::Rate => match picture.hz {
+            Some(_) => Value::Rate(mode.hz),
+            None => Value::AutomaticRate(mode.hz),
+        },
+        Part::Hdr => match picture.hdr {
+            _ if can.hdr.is_none() => Value::Fixed(Label::NoHdr),
+            Some(true) => Value::Label(Label::On),
+            Some(false) => Value::Label(Label::Off),
+            None if is_auto => Value::AutomaticHdr,
+            None => Value::Label(Label::Automatic),
+        },
+        Part::Auto => Value::Label(if is_auto { Label::On } else { Label::Off }),
     }
 }

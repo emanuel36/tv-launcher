@@ -26,6 +26,8 @@ pub(super) enum Menu {
     OtherRuns,
     /// The game did not close, for this reason.
     NotClosed(Stuck),
+    /// Another picture is on the display, and goes back without an answer.
+    Picture,
 }
 
 impl Screens {
@@ -78,6 +80,7 @@ impl Screens {
             }
             Menu::NotClosed(Stuck::StillOpen) => (Text::StillOpen(name), Some(Text::MayBeAsking)),
             Menu::NotClosed(Stuck::Denied) => (Text::CannotClose(name), None),
+            Menu::Picture => (Text::KeepPicture, Some(Text::GoesBackIn(self.seconds))),
             Menu::OtherRuns => (Text::StillOpen(name), Some(Text::CloseBefore(selected()))),
             Menu::TimedOut => {
                 let from_steam = current.is_some_and(|game| game.from_steam);
@@ -119,6 +122,8 @@ impl Screens {
                 vec![Text::KeepWaiting, Text::SeeTheGame, Text::ForceClose]
             }
             Menu::NotClosed(Stuck::Denied) => vec![Text::SeeTheGame, Text::Back],
+            // The first one is safe, as a second press may come before the picture.
+            Menu::Picture => vec![Text::Undo, Text::Keep],
         }
     }
 
@@ -135,6 +140,10 @@ impl Screens {
                 None
             }
             Menu::NotClosed(Stuck::Frozen | Stuck::StillOpen) => self.close(FromUi::KeepWaiting),
+            Menu::Picture => {
+                self.leave_picture();
+                Some(FromUi::KeepPicture(false))
+            }
             _ => {
                 self.place = Place::Home;
                 None
@@ -172,6 +181,10 @@ impl Screens {
                 None
             }
             Text::HideGame => self.hide_selected(),
+            Text::Keep => {
+                self.keep_picture();
+                Some(FromUi::KeepPicture(true))
+            }
             Text::ChooseGames => {
                 self.place = Place::Choose(Grid::default());
                 None

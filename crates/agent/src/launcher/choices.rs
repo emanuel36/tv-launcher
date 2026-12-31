@@ -8,7 +8,6 @@ use tv_core::settings::Settings;
 
 use super::games::{Program, Work};
 use super::{Launcher, log_name};
-use crate::tv::Order;
 
 impl Launcher {
     /// Changes the settings. If they cannot be saved now, they are later.
@@ -29,20 +28,8 @@ impl Launcher {
             return;
         }
         self.change(move |settings| row.set(settings, value));
-        match row {
-            Row::Steam | Row::SortBy => {
-                self.send_games();
-            }
-            // What was turned on is applied now. The rest stays as it is until the next session.
-            Row::BestMode | Row::Hdr if value == 0 && self.current.is_none() => {
-                if let Some(id) = self.tv.session.display().map(str::to_owned) {
-                    let _ = self.tv.orders.send(Order::Apply {
-                        id,
-                        only_sound: false,
-                    });
-                }
-            }
-            _ => {}
+        if matches!(row, Row::Steam | Row::SortBy) {
+            self.send_games();
         }
     }
 
@@ -84,7 +71,7 @@ impl Launcher {
         // The user may have changed it in Windows.
         settings.startup = self.startup.is_on();
         self.send(&ToUi::Settings(Box::new(settings)));
-        let ids = self.tv.connected();
-        self.send(&ToUi::Connected(ids));
+        let connected = self.tv.connected();
+        self.send(&ToUi::Connected(connected));
     }
 }

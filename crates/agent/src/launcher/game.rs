@@ -90,6 +90,7 @@ impl Launcher {
             self.send_status();
             return;
         };
+        self.end_trial();
         match self.session.play(self.now(), id) {
             Play::Open => {
                 self.log(format!("open {}", log_name(id)));
