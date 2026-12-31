@@ -56,6 +56,20 @@ pub enum Text {
     PowerOrExit,
     Running,
     Opening,
+    IsOpen(String),
+    CloseGame,
+    SeeOtherGames,
+    CloseQuestion(String),
+    MayLoseProgress,
+    ClosingGame,
+    NotResponding(String),
+    ForcingDoesNotSave,
+    MayBeAsking,
+    KeepWaiting,
+    ForceClose,
+    SeeTheGame,
+    CannotClose(String),
+    CloseAndOpen,
 }
 
 pub fn text(language: Language, text: &Text) -> String {
@@ -116,6 +130,40 @@ pub fn text(language: Language, text: &Text) -> String {
         Text::PowerOrExit => ("Power or exit", "Desligar ou sair", "Apagar o salir"),
         Text::Running => ("Running", "Em andamento", "En curso"),
         Text::Opening => ("Opening…", "Abrindo…", "Abriendo…"),
+        Text::IsOpen(_) => ("{} is open", "{} está aberto", "{} está abierto"),
+        Text::CloseGame => ("Close game", "Fechar o jogo", "Cerrar el juego"),
+        Text::SeeOtherGames => ("See other games", "Ver outros jogos", "Ver otros juegos"),
+        Text::CloseQuestion(_) => ("Close {}?", "Fechar {}?", "¿Cerrar {}?"),
+        Text::MayLoseProgress => (
+            "Unsaved progress may be lost.",
+            "O progresso não salvo pode se perder.",
+            "Se puede perder el progreso no guardado.",
+        ),
+        Text::ClosingGame => ("Closing the game", "Fechando o jogo", "Cerrando el juego"),
+        Text::NotResponding(_) => ("{} isn't responding", "{} não respondeu", "{} no responde"),
+        Text::ForcingDoesNotSave => (
+            "Forcing it to close ends the game right away, without saving.",
+            "Forçar o fechamento encerra o jogo na hora, sem salvar.",
+            "Forzar el cierre termina el juego al instante, sin guardar.",
+        ),
+        Text::MayBeAsking => (
+            "It may be asking something on its own screen. Forcing it to close doesn't save.",
+            "Ele pode estar perguntando algo na própria tela. Forçar o fechamento não salva.",
+            "Puede que pregunte algo en su propia pantalla. Forzar el cierre no guarda.",
+        ),
+        Text::KeepWaiting => ("Keep waiting", "Esperar mais", "Seguir esperando"),
+        Text::ForceClose => ("Force close", "Forçar o fechamento", "Forzar el cierre"),
+        Text::SeeTheGame => ("See the game", "Ver o jogo", "Ver el juego"),
+        Text::CannotClose(_) => (
+            "Windows doesn't allow closing {}",
+            "O Windows não deixa fechar {}",
+            "Windows no permite cerrar {}",
+        ),
+        Text::CloseAndOpen => (
+            "Close it and open the other",
+            "Fechar e abrir o outro",
+            "Cerrarlo y abrir el otro",
+        ),
     };
     let written = language.pick(english, portuguese, spanish);
     match text {
@@ -123,7 +171,11 @@ pub fn text(language: Language, text: &Text) -> String {
         | Text::StillOpen(name)
         | Text::CloseBefore(name)
         | Text::ResumeGame(name)
-        | Text::DidNotOpen(name) => written.replace("{}", name),
+        | Text::DidNotOpen(name)
+        | Text::IsOpen(name)
+        | Text::CloseQuestion(name)
+        | Text::NotResponding(name)
+        | Text::CannotClose(name) => written.replace("{}", name),
         _ => written.to_owned(),
     }
 }
@@ -212,6 +264,10 @@ mod tests {
             Text::CloseBefore(name()),
             Text::ResumeGame(name()),
             Text::DidNotOpen(name()),
+            Text::IsOpen(name()),
+            Text::CloseQuestion(name()),
+            Text::NotResponding(name()),
+            Text::CannotClose(name()),
         ];
         let others = [
             Text::WhatToDo,
@@ -229,6 +285,16 @@ mod tests {
             Text::PowerOrExit,
             Text::Running,
             Text::Opening,
+            Text::CloseGame,
+            Text::SeeOtherGames,
+            Text::MayLoseProgress,
+            Text::ClosingGame,
+            Text::ForcingDoesNotSave,
+            Text::MayBeAsking,
+            Text::KeepWaiting,
+            Text::ForceClose,
+            Text::SeeTheGame,
+            Text::CloseAndOpen,
         ];
         for language in [English, Portuguese, Spanish] {
             for written in &with_name {

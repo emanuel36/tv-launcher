@@ -7,21 +7,29 @@
 //! without them it reads `args.txt`, next to it.
 //!
 //! - `steam://rungameid/<id>`: acts as Steam, which takes a second to open the game, or to ask
-//!   something in a window of its own if there is a `question.txt` next to it.
+//!   something in a window of its own if there is a `question.txt` next to it. With a `window.txt`,
+//!   it shows a window for 3 s first.
 //! - `--game --small <n> --seconds <n>`: a small window first, then the game in another process.
+//! - `--game --confirm-close | --ignore-close | --hang`: what it does when asked to close.
 //! - `--launcher --game-seconds <n> [--respawn] [--cover]`: opens a game on each click.
 //! - `--game --seconds <n> [--respawn]`: closes by itself. With `--respawn`, a copy starts first.
 //! - `--plain --game-seconds <n>`: stays open between the launcher and the game it opens.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::fs::OpenOptions;
+use std::io::Write as _;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::Duration;
 
+use tv_agent::prove_during_game::{
+    ANSWER_NO, ANSWER_YES, FREEZE, HIDDEN, HIDE, KEYS, OPEN_FULL_SCREEN, OPEN_WINDOW,
+    QUESTION_WIDTH, STEAM_WINDOW,
+};
 use tv_agent::prove_return::FILE_NAME;
-use tv_agent::prove_round_trip::{QUESTION, STEAM_GAME};
+use tv_agent::prove_round_trip::{COVER, QUESTION, STEAM_GAME};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_SINGLELINE,
@@ -38,6 +46,16 @@ const CLOSE_TIMER: usize = 1;
 const COPY_TIMER: usize = 2;
 const GAME_TIMER: usize = 3;
 const LARGE_TIMER: usize = 4;
+const SHOW_TIMER: usize = 5;
+
+/// What a game does when it is asked to close.
+#[derive(Clone, Copy, PartialEq)]
+enum OnClose {
+    End,
+    Ask,
+    Ignore,
+    Hang,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Role {
@@ -52,6 +70,11 @@ struct State {
     respawn: bool,
     cover: bool,
     cover_process: RefCell<Option<Child>>,
+    on_close: OnClose,
+    /// Where the game asks something.
+    question: Cell<Option<HWND>>,
+    /// Opens the game of Steam when it closes.
+    then_game: bool,
 }
 
 thread_local! {
@@ -66,14 +89,16 @@ fn main() -> windows::core::Result<()> {
     let mut args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg.starts_with("steam://rungameid/")) {
         sleep(Duration::from_secs(1));
-        if std::fs::remove_file(own_folder().join(QUESTION)).is_err() {
-            let _ = Command::new(own_folder().join(STEAM_GAME).join(FILE_NAME)).spawn();
+        let args_of_steam = if own_folder().join(STEAM_WINDOW).exists() {
+            ["steam", "--question", "--seconds", "3", "--then-game"].as_slice()
+        } else if std::fs::remove_file(own_folder().join(QUESTION)).is_ok() {
+            // Longer than the launcher waits before its message.
+            &["steam", "--question", "--seconds", "75"]
+        } else {
+            open_steam_game();
             return Ok(());
-        }
-        // Longer than the launcher waits before its message.
-        args = ["steam", "--question", "--seconds", "75"]
-            .map(str::to_owned)
-            .into();
+        };
+        args = args_of_steam.iter().map(|arg| (*arg).to_owned()).collect();
     }
     if args.len() == 1 {
         let saved = std::fs::read_to_string(own_folder().join("args.txt")).unwrap_or_default();
@@ -100,6 +125,17 @@ fn main() -> windows::core::Result<()> {
         respawn: has("--respawn"),
         cover: has("--cover"),
         cover_process: RefCell::new(None),
+        on_close: if has("--confirm-close") {
+            OnClose::Ask
+        } else if has("--ignore-close") {
+            OnClose::Ignore
+        } else if has("--hang") {
+            OnClose::Hang
+        } else {
+            OnClose::End
+        },
+        question: Cell::new(None),
+        then_game: has("--then-game"),
     }));
 
     unsafe {
@@ -120,7 +156,8 @@ fn main() -> windows::core::Result<()> {
         };
         let small = number("--small").filter(|_| role == Role::Game);
         let (width, height) = match small {
-            Some(_) => (640, 360),
+            Some(_) => (QUESTION_WIDTH, 360),
+            None if has("--windowed") => (GetSystemMetrics(SM_CXSCREEN) * 3 / 4, 600),
             None => (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)),
         };
         let window = CreateWindowExW(
@@ -164,6 +201,41 @@ fn main() -> windows::core::Result<()> {
         }
     }
     Ok(())
+}
+
+fn open_steam_game() {
+    let _ = Command::new(own_folder().join(STEAM_GAME).join(FILE_NAME)).spawn();
+}
+
+/// The program that covers a game, which has the front and so may give it.
+fn open_cover(args: &[&str]) {
+    let own = own_folder();
+    // Both games are inside the folder of the proof, but not at the same depth.
+    let folder = own.ancestors().map(|folder| folder.join(COVER));
+    if let Some(folder) = folder.into_iter().find(|folder| folder.is_dir()) {
+        let _ = Command::new(folder.join(FILE_NAME)).args(args).spawn();
+    }
+}
+
+/// Opens the window where the game asks something before it closes.
+fn ask(owner: HWND) {
+    let window = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("TvLauncherFakeWindow"),
+            w!("Fake question"),
+            WS_POPUP | WS_VISIBLE,
+            200,
+            200,
+            QUESTION_WIDTH,
+            360,
+            Some(owner),
+            None,
+            None,
+            None,
+        )
+    };
+    with_state(|state| state.question.set(window.ok()));
 }
 
 fn own_folder() -> PathBuf {
@@ -227,7 +299,13 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
             WM_TIMER => {
                 let _ = KillTimer(Some(window), w.0);
                 match w.0 {
+                    SHOW_TIMER => {
+                        let _ = ShowWindow(window, SW_SHOW);
+                    }
                     CLOSE_TIMER => {
+                        if with_state(|state| state.then_game) == Some(true) {
+                            open_steam_game();
+                        }
                         let _ = DestroyWindow(window);
                     }
                     COPY_TIMER | GAME_TIMER => {
@@ -245,10 +323,39 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
                     _ => {}
                 }
             }
+            WM_CLOSE => match with_state(|state| (state.on_close, state.question.get())) {
+                Some((OnClose::Ask, None)) => ask(window),
+                Some((OnClose::Ask, Some(_)) | (OnClose::Ignore, _)) => {}
+                Some((OnClose::Hang, _)) => sleep(Duration::from_secs(600)),
+                _ => return DefWindowProcW(window, message, w, l),
+            },
+            HIDE => {
+                let _ = ShowWindow(window, SW_HIDE);
+                SetTimer(Some(window), SHOW_TIMER, HIDDEN.as_millis() as u32, None);
+            }
+            FREEZE => sleep(Duration::from_secs(600)),
+            ANSWER_YES => PostQuitMessage(0),
+            ANSWER_NO => {
+                let question = with_state(|state| state.question.take()).flatten();
+                if let Some(question) = question {
+                    let _ = DestroyWindow(question);
+                }
+            }
+            OPEN_WINDOW => open_cover(&["--question", "--windowed", "--seconds", "300"]),
+            OPEN_FULL_SCREEN => open_cover(&["--question", "--seconds", "300"]),
+            WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
+                if with_state(|state| state.role) == Some(Role::Game) =>
+            {
+                let mut keys = OpenOptions::new();
+                let file = keys.create(true).append(true).open(own_folder().join(KEYS));
+                let _ = file.and_then(|mut file| writeln!(file, "{message:#x} {:#x}", w.0));
+            }
             WM_KEYDOWN if w.0 == usize::from(VK_ESCAPE.0) => {
                 let _ = DestroyWindow(window);
             }
             WM_PAINT => paint(window),
+            // Without the question, the game goes on.
+            WM_DESTROY if window_title(window) == "Fake question" => {}
             WM_DESTROY => {
                 with_state(close_cover);
                 PostQuitMessage(0);
@@ -257,6 +364,12 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
         }
     }
     LRESULT(0)
+}
+
+fn window_title(window: HWND) -> String {
+    let mut title = [0u16; 32];
+    let length = unsafe { GetWindowTextW(window, &mut title) };
+    String::from_utf16_lossy(&title[..length as usize])
 }
 
 fn paint(window: HWND) {

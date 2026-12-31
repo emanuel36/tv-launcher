@@ -3,16 +3,22 @@ use std::path::{Path, PathBuf};
 
 use tv_agent::art::Library;
 use tv_agent::launcher::{self, Options};
+use tv_agent::signals::{self, Signal};
 use tv_agent::store::Online;
-use tv_agent::{folder_games, prove_return, prove_round_trip, system};
+use tv_agent::{folder_games, prove_during_game, prove_return, prove_round_trip, system};
 use tv_core::steam;
 
 const USAGE: &str = "\
 tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--only <id>] [--offline] \
-[--log <file>]
+[--log <file>] [--pad <file>]
+tv-agent --quit
 tv-agent list [--art]
 tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>
 tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash|timeout|resume> --runs <n> --log <file>
+tv-agent prove-during-game --case <tap|other|full-screen|exit|close|asks|ignores|hangs|switch|\
+switch-no|switch-stuck|gap|freezes|crashes|steam-window> --runs <n> --log <file>
+tv-agent prove-during-game --case real --game <id> --log <file>
+tv-agent prove-during-game --case big-picture --log <file>
 tv-agent prove-round-trip --case real --game steam-<id> --log <file>";
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -40,6 +46,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         let at = args.iter().position(|arg| arg == name)?;
         args.get(at + 1).map(String::as_str)
     };
+    if args.iter().any(|arg| arg == "--quit") {
+        return match signals::send(Signal::Quit) {
+            true => Ok(()),
+            false => Err("the launcher is not running".into()),
+        };
+    }
     // Without a command, this is the launcher itself.
     if args.first().is_none_or(|first| first.starts_with("--")) {
         let folder = |name: &str| value(name).map(PathBuf::from);
@@ -48,10 +60,23 @@ fn main() -> Result<(), Box<dyn Error>> {
             steam: folder("--steam").or_else(system::steam_folder),
             games: folder("--games").map_or_else(folder_games::roots, |games| vec![games]),
             only: value("--only").map(str::to_owned),
+            pad: folder("--pad"),
             offline: args.iter().any(|arg| arg == "--offline"),
             log: folder("--log").unwrap_or_else(|| data.join("agent.log")),
             data,
         });
+    }
+    if let (Some("prove-during-game"), Some(case), game, Some(log)) = (
+        args.first().map(String::as_str),
+        value("--case"),
+        value("--game"),
+        value("--log"),
+    ) {
+        match (case, game) {
+            ("real", Some(game)) => return prove_during_game::run_real(game, Path::new(log)),
+            ("big-picture", _) => return prove_during_game::run_big_picture(Path::new(log)),
+            _ => {}
+        }
     }
     if let (Some("prove-round-trip"), Some("real"), Some(game), Some(log)) = (
         args.first().map(String::as_str),
@@ -68,6 +93,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err(USAGE.into());
     };
     let log = Path::new(log);
+    if command == "prove-during-game" {
+        let case = prove_during_game::Case::parse(case).ok_or(USAGE)?;
+        return prove_during_game::run(case, runs, log);
+    }
     let return_case = prove_return::Case::parse(case);
     let trip_case = prove_round_trip::Case::parse(case);
     match (command.as_str(), return_case, trip_case) {

@@ -1,49 +1,54 @@
 //! The launcher itself: keeps the interface open, reads the controller, opens games and brings the
-//! interface back when they close.
+//! interface back when they close, or when the user calls it.
 
 use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt::Display;
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, ErrorKind, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, sleep};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use tv_core::game::{Card, FromUi, Game, Launch, Status, ToUi, from_line, to_line};
-use tv_core::pad_input::PadInput;
-use tv_core::session::{Change, GRACE, Play, Session, Window};
+use tv_core::call::{Front, Reaction, react};
+use tv_core::game::{Button, Card, FromUi, Game, Launch, Status, ToUi, from_line, to_line};
+use tv_core::gesture::Gesture;
+use tv_core::pads::{Pads, SLOTS};
+use tv_core::session::{Cover, Session};
 use tv_core::steam;
 use windows::Win32::Foundation::HWND;
 
+use self::game::{Current, Release, Splash};
 use crate::art::{Library, Prepared};
+use crate::closing::Closing;
 use crate::folder_games;
-use crate::foreground::{bring_to_front, foreground, main_window, process_of, size_on_screen};
+use crate::foreground::{
+    Asked, Attempt, bring_to_front, foreground, is_full_screen, main_window, process_of, restore,
+};
+use crate::pad_source::{PadFile, PadSource};
 use crate::played::Played;
-use crate::processes::{may_be_inside, pids_in_folder, real_path};
+use crate::processes::{may_be_inside, real_path};
+use crate::signals::{self, Signal};
 use crate::store::{Offline, Online, Store};
 use crate::system;
 use crate::xinput::XInput;
 
+mod game;
+
 const NO_WINDOW: u32 = 0x0800_0000;
 
-/// How often the controller is read while the interface is in front, and otherwise.
+/// How often the controller is read while the interface is in front, and otherwise. A tap may take
+/// less than a tenth of a second.
 const READ: Duration = Duration::from_millis(8);
-const READ_BEHIND: Duration = Duration::from_millis(250);
-/// How often empty slots are read, as asking for them is slow.
+const READ_BEHIND: Duration = Duration::from_millis(15);
+/// How often empty slots are read, as asking for them is slow. Without a controller and without a
+/// game, nothing else happens in between.
 const FIND_PADS: Duration = Duration::from_secs(2);
-const SLOTS: usize = 4;
-
-/// How often the processes of the game are listed while it opens, and afterwards.
-const WATCH_OPENING: Duration = Duration::from_millis(500);
-const WATCH_RUNNING: Duration = Duration::from_secs(1);
-/// How long a game has to take the front before it is said to be running.
-const HAND_OVER: Duration = Duration::from_secs(1);
-/// Smaller windows of a game are not shown to the user.
-const SMALLEST: i32 = 200;
+/// The same with something to follow.
+const LOOK: Duration = Duration::from_millis(250);
 /// Times that the interface tries to come to the front when it should be there.
 const TRIES: u32 = 5;
 
@@ -58,6 +63,8 @@ pub struct Options {
     /// Shows only the game with this id.
     pub only: Option<String>,
     pub offline: bool,
+    /// Reads the controller from this file, instead of the real ones.
+    pub pad: Option<PathBuf>,
     pub log: PathBuf,
 }
 
@@ -96,6 +103,8 @@ enum Event {
     Art(String, Prepared),
     /// Windows opened the program of this game, or could not, with the code of the error.
     Opened(String, Option<i32>),
+    /// The program was started once more.
+    Signal(Signal),
 }
 
 /// The process of the interface.
@@ -105,21 +114,20 @@ struct Ui {
     input: ChildStdin,
 }
 
-/// The game that was asked for.
-struct Current {
-    id: String,
-    folder: PathBuf,
-    /// When it showed its window.
-    since: Option<Duration>,
-}
-
-/// Runs the launcher until the user exits. Does nothing if it is already running.
+/// Runs the launcher until it gets the signal to quit. If it is already running, shows that one.
 pub fn run(options: Options) -> Outcome<()> {
     let Some(_only_copy) = system::only_copy() else {
-        return Err("the launcher is already running".into());
+        return match signals::send(Signal::Open) {
+            true => Ok(()),
+            false => Err("the launcher is already running".into()),
+        };
     };
     fs::create_dir_all(&options.data)?;
     let mut launcher = Launcher::new(options)?;
+    let sender = launcher.sender.clone();
+    signals::listen(move |signal| {
+        let _ = sender.send(Event::Signal(signal));
+    })?;
     let outcome = launcher.open_ui().and_then(|()| launcher.play());
     match &outcome {
         Ok(()) => launcher.log("exit"),
@@ -143,14 +151,30 @@ struct Launcher {
     ui: Option<Ui>,
     uis: u32,
     restarts: Restarts,
-    /// Times left to bring the interface to the front.
+    /// The user closed the interface, which only opens again when called.
+    has_exited: bool,
+    /// The interface shows the menu of the running game once it is open.
+    pauses: bool,
+    /// Times left to bring the interface to the front, and who wants it there.
     tries: u32,
+    asked: Asked,
+    /// Windows that were minimized for it.
+    minimized: Vec<HWND>,
     was_in_front: bool,
     session: Session,
     current: Option<Current>,
     next_watch: Duration,
-    xinput: Option<XInput>,
-    pads: [PadInput; SLOTS],
+    /// The interface came to the front over a running game, and still shows its art.
+    is_back: bool,
+    splash: Option<Splash>,
+    closing: Option<Closing>,
+    release: Option<Release>,
+    /// The user did not leave the opening screen.
+    is_watched: bool,
+    cover: Cover,
+    is_covering: bool,
+    pad_source: Option<Box<dyn PadSource>>,
+    pads: Pads,
     connected: [bool; SLOTS],
     next_search: Duration,
 }
@@ -165,6 +189,11 @@ impl Launcher {
         };
         let library = |store| Library::new(options.data.clone(), options.steam.clone(), store);
         let art = prepare_art(library(store), sender.clone());
+        let pad_source: Option<Box<dyn PadSource>> = match &options.pad {
+            Some(file) => Some(Box::new(PadFile::new(file.clone()))),
+            // Without it, the keyboard still works.
+            None => XInput::load().ok().map(|real| Box::new(real) as _),
+        };
         Ok(Self {
             start: Instant::now(),
             log: File::create(&options.log)?,
@@ -177,14 +206,24 @@ impl Launcher {
             ui: None,
             uis: 0,
             restarts: Restarts::default(),
+            has_exited: false,
+            pauses: false,
             tries: 0,
+            asked: Asked::default(),
+            minimized: Vec::new(),
             was_in_front: false,
             session: Session::new(),
             current: None,
             next_watch: Duration::ZERO,
-            // Without it, the keyboard still works.
-            xinput: XInput::load().ok(),
-            pads: Default::default(),
+            is_back: false,
+            splash: None,
+            closing: None,
+            release: None,
+            is_watched: false,
+            cover: Cover::default(),
+            is_covering: false,
+            pad_source,
+            pads: Pads::default(),
             connected: [false; SLOTS],
             next_search: Duration::ZERO,
             options,
@@ -208,7 +247,14 @@ impl Launcher {
                 sleep(READ);
                 None
             } else {
-                self.events.recv_timeout(READ_BEHIND).ok()
+                let wait = if self.has_pad() {
+                    READ_BEHIND
+                } else if self.tries > 0 || self.current.is_some() {
+                    LOOK
+                } else {
+                    FIND_PADS
+                };
+                self.events.recv_timeout(wait).ok()
             };
             let events: Vec<Event> = first.into_iter().chain(self.events.try_iter()).collect();
             for event in events {
@@ -218,18 +264,25 @@ impl Launcher {
             }
             if in_front && !self.was_in_front {
                 // The user may still hold a button of the game that closed.
-                self.pads.iter_mut().for_each(PadInput::ignore_held);
-                // Shows the main screen at once, and not only when it is sure that the game ended.
+                self.pads.ignore_held();
                 if matches!(self.session.status(), Status::Running(_)) {
-                    self.send(&ToUi::Status(self.session.status()));
+                    self.is_back = true;
+                    self.next_watch = self.now();
                 }
             }
             if in_front {
                 // From now on, whoever leaves it wants to.
                 self.tries = 0;
+                self.asked = Asked::ByItself;
+                self.minimized.clear();
+            } else {
+                self.is_back = false;
+                self.splash.iter_mut().for_each(Splash::forget_gap);
             }
             self.was_in_front = in_front;
             self.read_pads(in_front);
+            self.give_front();
+            self.update_cover();
             if self.current.is_some() && self.now() >= self.next_watch {
                 self.watch()?;
             }
@@ -246,27 +299,41 @@ impl Launcher {
             Event::Ui(number, message) if Some(number) == current => match message {
                 FromUi::Ready => {
                     self.log("ready");
-                    self.tries = TRIES;
-                    self.send(&ToUi::Controller(self.connected.contains(&true)));
+                    self.come_soon(self.asked);
+                    self.send(&ToUi::Controller(self.has_pad()));
                     self.refresh();
-                    self.send(&ToUi::Status(self.session.status()));
+                    self.send_status();
+                    if std::mem::take(&mut self.pauses) {
+                        self.send(&ToUi::Paused);
+                    }
                 }
                 FromUi::Play(id) => self.open(&id),
                 FromUi::BigPicture => {
                     if let Err(error) = self.open_steam("steam://open/bigpicture") {
                         self.log(format!("no Big Picture: {:?}", error.raw_os_error()));
                         // Shows the message again.
-                        self.send(&ToUi::Status(self.session.status()));
+                        self.send_status();
                     }
                 }
+                FromUi::Close => self.close(None),
+                FromUi::Switch(next) => self.close(Some(next)),
+                FromUi::KeepWaiting => {
+                    self.session.keep_waiting(self.now());
+                    self.send_status();
+                }
+                FromUi::ForceClose => self.force_close(),
                 FromUi::Exit => {
-                    if let Some(game) = self.current.take() {
-                        self.save_time(&game, self.now());
-                    }
-                    // Nothing could open the interface again yet, so the agent ends too.
-                    return Ok(false);
+                    self.log("the user closed the interface");
+                    self.has_exited = true;
+                    (self.ui, self.release, self.tries) = (None, None, 0);
+                    (self.is_watched, self.is_covering) = (false, false);
                 }
             },
+            Event::Signal(Signal::Open) => self.show(),
+            Event::Signal(Signal::Quit) => {
+                self.save_open_game();
+                return Ok(false);
+            }
             Event::UiClosed(number) if Some(number) == current => {
                 if let Some(mut ui) = self.ui.take() {
                     let code = ui.process.wait().ok().and_then(|status| status.code());
@@ -278,7 +345,7 @@ impl Launcher {
                     .as_ref()
                     .is_none_or(|game| game.since.is_none())
                 {
-                    self.restart_ui()?;
+                    self.restart_ui();
                 }
             }
             Event::Ui(..) | Event::UiClosed(_) => {}
@@ -335,15 +402,22 @@ impl Launcher {
             process,
             input,
         });
+        self.is_covering = false;
         self.log("interface opened");
         Ok(())
     }
 
-    fn restart_ui(&mut self) -> Outcome<()> {
-        if !self.restarts.allow(self.now()) {
-            return Err("the interface closed too many times".into());
+    /// Opens the interface after it closed by itself. If that keeps happening, waits for the user
+    /// to call it, as nothing else would answer the controller.
+    fn restart_ui(&mut self) {
+        let outcome = match self.restarts.allow(self.now()) {
+            true => self.open_ui(),
+            false => Err("the interface closed too many times".into()),
+        };
+        if let Err(error) = outcome {
+            self.log(format!("error: {error}"));
+            self.has_exited = true;
         }
-        self.open_ui()
     }
 
     fn send(&mut self, message: &ToUi) {
@@ -351,6 +425,10 @@ impl Launcher {
             // If it closed, its thread tells.
             let _ = ui.input.write_all(to_line(message).as_bytes());
         }
+    }
+
+    fn send_status(&mut self) {
+        self.send(&ToUi::Status(self.session.status()));
     }
 
     fn ui_window(&self) -> Option<HWND> {
@@ -362,8 +440,24 @@ impl Launcher {
         self.ui.as_ref().is_some_and(|ui| ui.process.id() == front)
     }
 
-    /// Brings the interface to the front, unless a game is there. If it fails, `insist` goes on.
+    /// Brings the interface to the front now, and keeps trying if it fails.
+    fn come(&mut self, asked: Asked) {
+        self.come_soon(asked);
+        self.bring_ui();
+    }
+
+    /// The same, but starts to try in the next turn of the loop.
+    fn come_soon(&mut self, asked: Asked) {
+        (self.tries, self.asked) = (TRIES, asked);
+        self.minimized.clear();
+    }
+
+    /// Tries once to bring the interface to the front. By itself, it does not disturb a game.
     fn bring_ui(&mut self) {
+        if self.ui.is_none() {
+            self.tries = 0;
+            return;
+        }
         let Some(window) = self.ui_window() else {
             return;
         };
@@ -372,26 +466,37 @@ impl Launcher {
             .iter()
             .map(|game| real_path(&game.folder))
             .collect();
-        let method = if may_be_inside(process_of(foreground()), &games) {
-            None
+        let is_shy = self.asked == Asked::ByItself;
+        let attempt = if is_shy && may_be_inside(process_of(foreground()), &games) {
+            Attempt::default()
         } else {
-            bring_to_front(window, &self.game_pids().unwrap_or_default(), &games)
+            let pids = self.game_pids().unwrap_or_default();
+            bring_to_front(window, &pids, &games, self.asked)
         };
-        self.log(format!("interface to the front: {method:?}"));
-        self.tries = match method {
-            Some(_) => 0,
-            None => self.tries.saturating_sub(1),
-        };
+        self.log(format!("interface to the front: {:?}", attempt.method));
+        self.minimized.extend(attempt.minimized);
+        if attempt.method.is_some() {
+            self.tries = 0;
+            return;
+        }
+        self.tries = self.tries.saturating_sub(1);
+        if self.tries == 0 {
+            // It did not help, so the user gets back what was there.
+            for window in self.minimized.drain(..).rev() {
+                restore(window);
+            }
+        }
     }
 
     /// Windows does not always allow it the first time, nor a new window to open in front.
     fn insist(&mut self) {
-        match self.session.status() {
-            Status::Idle | Status::TimedOut(_) => self.bring_ui(),
-            Status::Opening(_) | Status::Running(_) => self.tries = 0,
+        let is_free = matches!(self.session.status(), Status::Idle | Status::TimedOut(_));
+        if is_free || self.asked == Asked::ByUser {
+            self.bring_ui();
+        } else {
+            self.tries = 0;
         }
     }
-
     /// Lists the games again, and asks for the art that is missing.
     fn refresh(&mut self) {
         let mut games = match &self.options.steam {
@@ -438,204 +543,88 @@ impl Launcher {
         self.send(&ToUi::Games(cards));
     }
 
-    fn open(&mut self, id: &str) {
-        let Some(game) = self.games.iter().find(|game| game.id == id).cloned() else {
-            // The interface already shows it opening.
-            self.send(&ToUi::Status(self.session.status()));
+    /// Reads the controllers. The presses only matter to the interface while it is on the screen.
+    fn read_pads(&mut self, in_front: bool) {
+        let Some(source) = &self.pad_source else {
             return;
         };
-        match self.session.play(self.now(), id) {
-            Play::Open => {
-                self.log(format!("open {id}"));
-                self.current = Some(Current {
-                    id: id.to_owned(),
-                    folder: real_path(&game.folder),
-                    since: None,
-                });
-                self.next_watch = self.now();
-                match game.launch {
-                    Launch::Steam(app) => {
-                        let address = format!("steam://rungameid/{app}");
-                        if let Err(error) = self.open_steam(&address) {
-                            self.fail_to_open(error.raw_os_error());
-                        }
-                    }
-                    Launch::Program(program) => {
-                        let (id, sender) = (game.id, self.sender.clone());
-                        thread::spawn(move || {
-                            let error = system::open_program(&program).err();
-                            let code = error.map(|error| error.code().0);
-                            let _ = sender.send(Event::Opened(id, code));
-                        });
-                    }
-                }
-            }
-            Play::ShowGame => {
-                let pids = self.game_pids().unwrap_or_default();
-                if let Some(window) = main_window(&pids) {
-                    self.send(&ToUi::Front(window.0 as isize));
-                }
-            }
-            Play::Busy => {}
-        }
-        self.send(&ToUi::Status(self.session.status()));
-    }
-
-    /// The game of the moment could not be opened, so the interface says so at once.
-    fn fail_to_open(&mut self, code: Option<i32>) {
-        self.log(format!("it cannot be opened: {code:?}"));
-        self.session.give_up();
-        self.send(&ToUi::Status(self.session.status()));
-        self.tries = TRIES;
-    }
-
-    /// Opens an address of Steam, which starts first if it is closed.
-    fn open_steam(&self, address: &str) -> io::Result<()> {
-        let steam = self.options.steam.as_ref().ok_or(ErrorKind::NotFound)?;
-        Command::new(steam.join("steam.exe"))
-            .args(["-silent", address])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-        Ok(())
-    }
-
-    /// The processes of the game, or `None` if Windows cannot tell now.
-    fn game_pids(&self) -> Option<Vec<u32>> {
-        pids_in_folder(&self.current.as_ref()?.folder).ok()
-    }
-
-    /// Looks at the game that opens or runs.
-    fn watch(&mut self) -> Outcome<()> {
-        let is_running = self
-            .current
-            .as_ref()
-            .is_some_and(|game| game.since.is_some());
-        self.next_watch = self.now()
-            + if is_running {
-                WATCH_RUNNING
-            } else {
-                WATCH_OPENING
-            };
-        let Some(pids) = self.game_pids() else {
-            return Ok(());
-        };
-        let window = main_window(&pids);
-        let seen = window.map_or(Window::None, kind);
-        match self.session.update(self.now(), !pids.is_empty(), seen) {
-            None => {}
-            Some(Change::Appeared) => {
-                let now = self.now();
-                if let Some(current) = &mut self.current {
-                    current.since = Some(now);
-                }
-                self.log(format!("the game appeared with a window: {seen:?}"));
-                if let Some(window) = window {
-                    self.hand_over(window, &pids);
-                }
-                self.send(&ToUi::Status(self.session.status()));
-            }
-            Some(Change::TimedOut) => {
-                self.log("the game did not appear");
-                self.send(&ToUi::Status(self.session.status()));
-                // What Steam asks may be in front, where the controller cannot answer it.
-                self.tries = TRIES;
-                self.bring_ui();
-            }
-            Some(Change::Ended) => self.finish()?,
-        }
-        Ok(())
-    }
-
-    /// Lets the game take the front from the interface, which is the one allowed to give it.
-    fn hand_over(&mut self, window: HWND, pids: &[u32]) {
-        let has_front = || pids.contains(&process_of(foreground()));
-        let by_itself = has_front();
-        if !by_itself {
-            self.send(&ToUi::Front(window.0 as isize));
-            let start = Instant::now();
-            while !has_front() && start.elapsed() < HAND_OVER {
-                sleep(READ);
-            }
-        }
-        self.log(format!(
-            "the game is in front: {}, by itself: {by_itself}",
-            has_front()
-        ));
-    }
-
-    /// The game closed, so the interface comes back.
-    fn finish(&mut self) -> Outcome<()> {
-        let Some(game) = self.current.take() else {
-            return Ok(());
-        };
-        self.save_time(&game, self.now().saturating_sub(GRACE));
-        if self.ui.is_some() {
-            // Sent before, so that it comes back already on the main screen.
-            self.send(&ToUi::Ended(game.id));
-            self.tries = TRIES;
-            self.bring_ui();
-            self.refresh();
-        } else {
-            self.restart_ui()?;
-        }
-        Ok(())
-    }
-
-    /// Adds the time since the game showed its window, if it did.
-    fn save_time(&mut self, game: &Current, end: Duration) {
-        let Some(since) = game.since else { return };
-        let seconds = end.saturating_sub(since).as_secs();
-        self.log(format!("{} ended after {seconds} s", game.id));
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        let now = now.map_or(0, |now| now.as_secs());
-        if let Err(error) = self.played.add(&game.id, seconds, now) {
-            self.log(format!("time not saved: {:?}", error.raw_os_error()));
-        }
-    }
-
-    fn read_pads(&mut self, in_front: bool) {
-        let Some(xinput) = &self.xinput else { return };
         let now = self.start.elapsed();
         let search = now >= self.next_search;
         if search {
             self.next_search = now + FIND_PADS;
         }
-        let before = self.connected.contains(&true);
-        let mut presses = Vec::new();
-        for slot in 0..SLOTS {
-            if !self.connected[slot] && !search {
-                continue;
+        let before = self.has_pad();
+        let samples = std::array::from_fn(|slot| {
+            (self.connected[slot] || search)
+                .then(|| source.sample(slot as u32))
+                .flatten()
+        });
+        self.connected = samples.map(|sample| sample.is_some());
+        let news = self.pads.update(now, samples);
+        if before != news.connected {
+            self.send(&ToUi::Controller(news.connected));
+        }
+        if in_front || self.is_covering {
+            for press in news.presses {
+                // It leaves the opening screen, which then no longer has to be above anything.
+                self.is_watched &= press != Button::B;
+                self.send(&ToUi::Press(press));
             }
-            let sample = xinput.sample(slot as u32);
-            self.connected[slot] = sample.is_some();
-            let press = self.pads[slot].update(now, sample);
-            presses.extend(press.filter(|_| in_front));
         }
-        let after = self.connected.contains(&true);
-        if before != after {
-            self.send(&ToUi::Controller(after));
-        }
-        for press in presses {
-            self.send(&ToUi::Press(press));
+        if let Some(gesture) = news.gesture {
+            self.answer(gesture);
         }
     }
-}
 
-/// Size of a window of a game, as far as it matters to know whether the game is ready.
-fn kind(window: HWND) -> Window {
-    let ((width, height), (screen_width, screen_height)) = size_on_screen(window);
-    let area = |width: i32, height: i32| i64::from(width) * i64::from(height);
-    if width < SMALLEST || height < SMALLEST {
-        Window::None
-    } else if area(width, height) * 4 >= area(screen_width, screen_height) {
-        Window::Large
-    } else {
-        Window::Small
+    fn has_pad(&self) -> bool {
+        self.connected.contains(&true)
+    }
+
+    /// The user calls the launcher with the controller.
+    fn answer(&mut self, gesture: Gesture) {
+        let window = foreground();
+        let pids = self.game_pids().unwrap_or_default();
+        let front = if self.is_ui_in_front() {
+            Front::Launcher
+        } else if pids.contains(&process_of(window)) {
+            Front::Game
+        } else if is_full_screen(window) {
+            Front::FullScreen
+        } else {
+            Front::Other
+        };
+        let reaction = react(gesture, front, &self.session.status());
+        self.log(format!("{gesture:?} with {front:?} in front: {reaction:?}"));
+        match reaction {
+            Reaction::Nothing => {}
+            Reaction::Forward => self.send(&ToUi::Call),
+            Reaction::Show => self.show(),
+        }
+    }
+
+    /// Brings the interface to the front, over whatever is there. Opens it if it is closed.
+    fn show(&mut self) {
+        self.has_exited = false;
+        self.splash.iter_mut().for_each(Splash::forget_gap);
+        let status = self.session.status();
+        let is_running = matches!(status, Status::Running(_));
+        if is_running || matches!(status, Status::Stuck(..)) {
+            self.session.forget_next();
+        }
+        if self.ui.is_none() {
+            self.asked = Asked::ByUser;
+            self.pauses = is_running;
+            if let Err(error) = self.open_ui() {
+                self.log(format!("error: {error}"));
+            }
+            return;
+        }
+        if is_running {
+            self.send(&ToUi::Paused);
+        }
+        self.come(Asked::ByUser);
     }
 }
-
 /// Starts the thread that prepares images, one game at a time.
 fn prepare_art(library: Library, sender: Sender<Event>) -> Sender<Vec<(Game, Vec<String>)>> {
     let (jobs, received) = channel::<Vec<(Game, Vec<String>)>>();

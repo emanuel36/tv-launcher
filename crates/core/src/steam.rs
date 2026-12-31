@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::game::{Game, Launch};
@@ -90,6 +90,12 @@ fn game(library: &Path, manifest: &Vdf, account: Option<&Vdf>) -> Option<Game> {
     if id == REDISTRIBUTABLES || flags & INSTALLED == 0 {
         return None;
     }
+    let folder = field("installdir")?;
+    // Force close ends what is in the folder, so it must belong to this game alone.
+    let mut parts = Path::new(folder).components();
+    let (Some(Component::Normal(_)), None) = (parts.next(), parts.next()) else {
+        return None;
+    };
     let played = account.and_then(|account| {
         let id = id.to_string();
         account.get(&[
@@ -106,7 +112,7 @@ fn game(library: &Path, manifest: &Vdf, account: Option<&Vdf>) -> Option<Game> {
     Some(Game {
         id: format!("steam-{id}"),
         name: field("name")?.to_owned(),
-        folder: library.join(r"steamapps\common").join(field("installdir")?),
+        folder: library.join(r"steamapps\common").join(folder),
         launch: Launch::Steam(id),
         minutes: own("Playtime").and_then(|minutes| minutes.try_into().ok()),
         // The file of the account can be days late.
@@ -177,6 +183,29 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// Force close ends everything in the folder of a game, so it can never be the one of them all.
+    #[test]
+    fn a_game_without_a_folder_of_its_own_is_left_out() {
+        let steam = Steam::new("folder");
+        steam.game(10, 4, 0);
+        for (id, folder) in [
+            (20, ""),
+            (30, "."),
+            (40, r"..\\.."),
+            (50, r"C:\\"),
+            (60, "/"),
+        ] {
+            steam.write(
+                &format!(r"steamapps\appmanifest_{id}.acf"),
+                &format!(
+                    "\"AppState\" {{ \"appid\" \"{id}\" \"name\" \"Game\" \"StateFlags\" \"4\" \
+                     \"installdir\" \"{folder}\" }}"
+                ),
+            );
+        }
+        assert_eq!(steam.ids(), ["steam-10"]);
     }
 
     #[test]

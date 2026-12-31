@@ -77,6 +77,21 @@ pub enum Status {
     /// It did not show a window in time, but it may still do so.
     TimedOut(String),
     Running(String),
+    /// It was asked to close.
+    Closing(String),
+    /// It was asked to close and is still there.
+    Stuck(String, Stuck),
+}
+
+/// Why a game did not close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stuck {
+    /// It does not answer Windows.
+    Frozen,
+    /// It answers, so it may be asking something in its own picture.
+    StillOpen,
+    /// Windows does not allow ending it.
+    Denied,
 }
 
 /// From the agent to the interface.
@@ -95,6 +110,10 @@ pub enum ToUi {
     Controller(bool),
     /// Asks the interface to put this window in front, which only the program in front may do.
     Front(isize),
+    /// The user tapped the Xbox button, or held Menu and View, with the interface in front.
+    Call,
+    /// The interface comes to the front over a running game, and shows its menu.
+    Paused,
 }
 
 /// From the interface to the agent.
@@ -103,6 +122,13 @@ pub enum FromUi {
     Ready,
     Play(String),
     BigPicture,
+    /// Asks the running game to close.
+    Close,
+    /// Asks the running game to close, and then opens this one.
+    Switch(String),
+    KeepWaiting,
+    /// Ends the running game without asking it.
+    ForceClose,
     Exit,
 }
 
@@ -147,7 +173,11 @@ mod tests {
             ToUi::Status(Status::Opening(id.clone())),
             ToUi::Status(Status::TimedOut(id.clone())),
             ToUi::Status(Status::Running(id.clone())),
+            ToUi::Status(Status::Closing(id.clone())),
+            ToUi::Status(Status::Stuck(id.clone(), Stuck::Frozen)),
             ToUi::Ended(id.clone()),
+            ToUi::Call,
+            ToUi::Paused,
             ToUi::Press(Button::Left),
             ToUi::Controller(true),
             ToUi::Front(-5),
@@ -159,8 +189,12 @@ mod tests {
         }
         for message in [
             FromUi::Ready,
-            FromUi::Play(id),
+            FromUi::Play(id.clone()),
             FromUi::BigPicture,
+            FromUi::Close,
+            FromUi::Switch(id),
+            FromUi::KeepWaiting,
+            FromUi::ForceClose,
             FromUi::Exit,
         ] {
             assert_eq!(from_line(&to_line(&message)), Some(message));

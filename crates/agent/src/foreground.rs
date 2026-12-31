@@ -13,9 +13,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetWindowPlacement, GetWindowRect, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
-    WINDOWPLACEMENT,
+    EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetShellWindow,
+    GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST,
+    HWND_TOPMOST, IsIconic, IsWindowVisible, SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindowAsync,
+    WINDOWPLACEMENT, WS_CAPTION, WS_EX_TOPMOST,
 };
 use windows::core::BOOL;
 
@@ -32,45 +34,95 @@ const UNASSIGNED_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 pub enum Method {
     /// Asks Windows directly.
     Plain,
-    /// Minimizes the game first.
-    MinimizeGame,
+    /// Minimizes what is in front first.
+    Minimize,
     /// Sends a key that does nothing first, so that Windows sees recent input from us.
     HarmlessKey,
 }
 
-/// The methods to try, in order. A running game never gets a simulated key, because of
-/// anti-cheat, and only the game itself is ever minimized.
-pub fn plan(front_is_game: bool, game_running: bool) -> Vec<Method> {
-    match (front_is_game, game_running) {
-        (true, _) => vec![Method::Plain, Method::MinimizeGame],
-        (false, true) => vec![Method::Plain],
-        (false, false) => vec![Method::Plain, Method::HarmlessKey],
+/// Who wants the window in front.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Asked {
+    /// The user called the launcher.
+    ByUser,
+    /// The launcher comes back by itself, as when a game ends.
+    #[default]
+    ByItself,
+}
+
+/// What is in front.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrontKind {
+    /// The running game.
+    Game,
+    /// Something in full screen, or from the folder of another game.
+    Taken,
+    /// The desktop, the taskbar or nothing.
+    Desktop,
+    Other,
+}
+
+/// How an attempt to bring a window to the front went.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Attempt {
+    /// The method that worked.
+    pub method: Option<Method>,
+    /// The window that was minimized, even if that did not help.
+    pub minimized: Option<HWND>,
+}
+
+/// The methods to try, in order. A running game never gets a simulated key, because of anti-cheat.
+/// Only the game is minimized without the user asking for the launcher, and never the desktop.
+pub fn plan(front: FrontKind, game_running: bool, asked: Asked) -> Vec<Method> {
+    use Method::*;
+    match (front, asked) {
+        (FrontKind::Game, _) | (FrontKind::Taken, Asked::ByUser) => vec![Plain, Minimize],
+        (FrontKind::Other, Asked::ByUser) if game_running => vec![Plain, Minimize],
+        _ if game_running => vec![Plain],
+        _ => vec![Plain, HarmlessKey],
     }
 }
 
-/// Brings `target` to the front and returns the method that worked, or `None`. `game_pids` are
-/// the processes of the running game, empty if there is none. A program inside one of the `games`
-/// folders never gets a key, even if it is not the game that the launcher follows.
-pub fn bring_to_front(target: HWND, game_pids: &[u32], games: &[PathBuf]) -> Option<Method> {
+/// Brings `target` to the front. `game_pids` are the processes of the running game, empty if there
+/// is none. A program inside one of the `games` folders never gets a key, even if it is not the
+/// game that the launcher follows.
+pub fn bring_to_front(target: HWND, game_pids: &[u32], games: &[PathBuf], asked: Asked) -> Attempt {
     let front = foreground();
     if front == target {
-        return Some(Method::Plain);
+        return Attempt {
+            method: Some(Method::Plain),
+            minimized: None,
+        };
     }
     if unsafe { IsIconic(target) }.as_bool() {
-        let _ = unsafe { ShowWindowAsync(target, SW_RESTORE) };
+        restore(target);
     }
-    let front_is_game = game_pids.contains(&process_of(front));
-    plan(front_is_game, !game_pids.is_empty())
+    let kind = if game_pids.contains(&process_of(front)) {
+        FrontKind::Game
+    } else if is_desktop(front) {
+        FrontKind::Desktop
+    } else if is_full_screen(front) || may_be_inside(process_of(front), games) {
+        FrontKind::Taken
+    } else {
+        FrontKind::Other
+    };
+    let mut minimized = None;
+    let method = plan(kind, !game_pids.is_empty(), asked)
         .into_iter()
         .find(|method| {
             match method {
                 Method::Plain => {}
-                Method::MinimizeGame => {
+                Method::Minimize => {
                     let _ = unsafe { ShowWindowAsync(front, SW_MINIMIZE) };
+                    minimized = Some(front);
                     wait_until(|| foreground() != front);
                 }
                 Method::HarmlessKey => {
-                    if may_be_inside(process_of(foreground()), games) {
+                    // Something else may have come to the front meanwhile.
+                    let now = foreground();
+                    if may_be_inside(process_of(now), games)
+                        || (asked == Asked::ByUser && is_full_screen(now))
+                    {
                         return false;
                     }
                     press_harmless_key();
@@ -78,9 +130,53 @@ pub fn bring_to_front(target: HWND, game_pids: &[u32], games: &[PathBuf]) -> Opt
             }
             let _ = unsafe { SetForegroundWindow(target) };
             wait_until(|| foreground() == target)
-        })
+        });
+    Attempt { method, minimized }
 }
 
+/// Brings back a window that was minimized.
+pub fn restore(window: HWND) {
+    let _ = unsafe { ShowWindowAsync(window, SW_RESTORE) };
+}
+
+/// Keeps a window above the others, or stops doing so, without giving it the front.
+pub fn keep_above(window: HWND, above: bool) {
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+    let place = |after: HWND| {
+        let _ = unsafe { SetWindowPos(window, Some(after), 0, 0, 0, 0, flags) };
+    };
+    if above {
+        return place(HWND_TOPMOST);
+    }
+    place(HWND_NOTOPMOST);
+    // That leaves it above every other normal window, and so over the one in front.
+    let front = foreground();
+    let is_topmost = unsafe { GetWindowLongPtrW(front, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0;
+    if front != window && !is_desktop(front) && !is_topmost {
+        place(front);
+    }
+}
+
+/// Whether a window is the desktop, the taskbar or nothing at all.
+fn is_desktop(window: HWND) -> bool {
+    let mut name = [0u16; 64];
+    let length = unsafe { GetClassNameW(window, &mut name) };
+    let name = String::from_utf16_lossy(&name[..usize::try_from(length).unwrap_or(0)]);
+    window.is_invalid()
+        || window == unsafe { GetShellWindow() }
+        || ["Progman", "WorkerW", "Shell_TrayWnd"].contains(&name.as_str())
+}
+
+/// Whether a window covers its whole screen and has no title bar.
+pub fn is_full_screen(window: HWND) -> bool {
+    let style = unsafe { GetWindowLongPtrW(window, GWL_STYLE) } as u32;
+    let ((width, height), (screen_width, screen_height)) = size_on_screen(window);
+    !is_desktop(window)
+        && !unsafe { IsIconic(window) }.as_bool()
+        && style & WS_CAPTION.0 != WS_CAPTION.0
+        && width >= screen_width
+        && height >= screen_height
+}
 /// The window in front.
 pub fn foreground() -> HWND {
     unsafe { GetForegroundWindow() }
@@ -95,15 +191,25 @@ pub fn process_of(window: HWND) -> u32 {
 
 /// The largest visible window of a group of processes.
 pub fn main_window(pids: &[u32]) -> Option<HWND> {
+    windows_of(pids)
+        .into_iter()
+        .max_by_key(|window| area(*window))
+}
+
+/// The visible windows of a group of processes.
+pub fn windows_of(pids: &[u32]) -> Vec<HWND> {
+    let mut windows = all_windows();
+    windows.retain(|window| pids.contains(&process_of(*window)));
+    windows
+}
+
+/// Every visible window, from the one on top to the one at the bottom.
+pub fn all_windows() -> Vec<HWND> {
     let mut windows: Vec<HWND> = Vec::new();
     // Enumeration only fails if the callback stops it, and it never does.
     let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut windows as isize)) };
+    windows.retain(|window| unsafe { IsWindowVisible(*window) }.as_bool());
     windows
-        .into_iter()
-        .filter(|window| {
-            pids.contains(&process_of(*window)) && unsafe { IsWindowVisible(*window) }.as_bool()
-        })
-        .max_by_key(|window| area(*window))
 }
 
 unsafe extern "system" fn collect(window: HWND, windows: LPARAM) -> BOOL {
@@ -179,13 +285,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn running_game_is_minimized_and_gets_no_key() {
-        assert_eq!(plan(true, true), [Plain, MinimizeGame]);
+    fn a_call_minimizes_what_is_in_front() {
+        use Asked::ByUser;
+        for running in [true, false] {
+            assert_eq!(plan(FrontKind::Game, running, ByUser), [Plain, Minimize]);
+            assert_eq!(plan(FrontKind::Taken, running, ByUser), [Plain, Minimize]);
+        }
+        assert_eq!(plan(FrontKind::Other, true, ByUser), [Plain, Minimize]);
+        assert_eq!(plan(FrontKind::Other, false, ByUser), [Plain, HarmlessKey]);
+        // The desktop is never minimized.
+        assert_eq!(plan(FrontKind::Desktop, true, ByUser), [Plain]);
+        assert_eq!(
+            plan(FrontKind::Desktop, false, ByUser),
+            [Plain, HarmlessKey]
+        );
     }
 
     #[test]
-    fn another_program_in_front_is_never_minimized() {
-        assert_eq!(plan(false, false), [Plain, HarmlessKey]);
-        assert_eq!(plan(false, true), [Plain]);
+    fn by_itself_only_the_game_is_minimized() {
+        use Asked::ByItself;
+        assert_eq!(plan(FrontKind::Game, true, ByItself), [Plain, Minimize]);
+        for front in [FrontKind::Taken, FrontKind::Desktop, FrontKind::Other] {
+            assert_eq!(plan(front, true, ByItself), [Plain]);
+            assert_eq!(plan(front, false, ByItself), [Plain, HarmlessKey]);
+        }
+    }
+
+    #[test]
+    fn a_running_game_never_gets_a_key() {
+        use FrontKind::*;
+        for asked in [Asked::ByUser, Asked::ByItself] {
+            for front in [Game, Taken, Desktop, Other] {
+                assert!(!plan(front, true, asked).contains(&HarmlessKey));
+            }
+        }
+    }
+
+    #[test]
+    fn the_desktop_is_not_a_program_in_full_screen() {
+        let desktop = unsafe { GetShellWindow() };
+        assert!(is_desktop(desktop) && !is_full_screen(desktop));
+        assert!(is_desktop(HWND::default()));
     }
 }

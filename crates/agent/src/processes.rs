@@ -9,7 +9,8 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    QueryFullProcessImageNameW, TerminateProcess,
 };
 use windows::core::{PWSTR, Result};
 
@@ -84,6 +85,22 @@ pub fn program_name(pid: u32) -> Option<String> {
 fn program_path(pid: u32) -> Option<PathBuf> {
     let process =
         Owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()? });
+    path_of(&process)
+}
+
+/// Ends a process whose program is inside `folder`. Returns whether Windows allowed it.
+pub fn end_if_inside(pid: u32, folder: &Path) -> bool {
+    let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE;
+    let Ok(process) = (unsafe { OpenProcess(access, false, pid) }) else {
+        return false;
+    };
+    let process = Owned(process);
+    // The id may already belong to another program. While this is open, it cannot change again.
+    path_of(&process).is_some_and(|exe| is_inside(folder, &exe))
+        && unsafe { TerminateProcess(process.0, 1) }.is_ok()
+}
+
+fn path_of(process: &Owned) -> Option<PathBuf> {
     let mut buffer = vec![0u16; MAX_LONG_PATH];
     let mut length = buffer.len() as u32;
     let name = PWSTR(buffer.as_mut_ptr());

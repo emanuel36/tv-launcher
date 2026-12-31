@@ -23,6 +23,7 @@ export component MainWindow inherits Window {
     in property <string> hint-play;
     in property <string> hint-exit;
     in property <bool> busy;
+    in property <string> opening-note;
     in property <string> menu-title;
     in property <string> menu-body;
     in property <[string]> menu-options;
@@ -71,6 +72,7 @@ export component MainWindow inherits Window {
         art: root.art;
         tone: root.tone;
         name: root.name;
+        note: root.opening-note;
     }
 
     if root.screen != Screen.opening: Status {

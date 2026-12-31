@@ -27,6 +27,8 @@ pub struct GestureDetector {
     connected_since: Option<Duration>,
     guide_since: Option<Duration>,
     hold: Hold,
+    /// Nothing counts until the buttons are released.
+    ignores: bool,
 }
 
 #[derive(Debug, Default)]
@@ -45,9 +47,20 @@ impl GestureDetector {
             return None;
         };
         let connected_since = *self.connected_since.get_or_insert(now);
+        self.ignores &= buttons & (GUIDE | MENU | VIEW) != 0;
+        if self.ignores {
+            return None;
+        }
         let tap = self.update_guide(now, connected_since, buttons & GUIDE != 0);
         let hold = self.update_hold(now, buttons & (MENU | VIEW) == MENU | VIEW);
         tap.or(hold)
+    }
+
+    /// Makes the buttons that are down now do nothing until they are released.
+    pub fn ignore_held(&mut self) {
+        self.guide_since = None;
+        self.hold = Hold::Released;
+        self.ignores = true;
     }
 
     fn update_guide(

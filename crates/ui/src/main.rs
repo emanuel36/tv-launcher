@@ -178,6 +178,7 @@ fn on_news(app: &RefCell<App>, inbox: &Receiver<News>) {
     for news in inbox.try_iter() {
         match news {
             News::Message(ToUi::Press(button)) => answer(app.borrow_mut().press(button)),
+            News::Message(ToUi::Call) => answer(app.borrow_mut().call()),
             News::Message(ToUi::Front(window)) => system::give_front(window),
             News::Message(message) => app.borrow_mut().receive(message),
             News::Press(button, sent) => {
