@@ -13,14 +13,19 @@ it, and it opens by itself on the displays the user chose. `tv-launcher` is a wo
 
 ## Status
 
-Approved on 2026-12-24, revised on 2026-12-25. There is no code yet and nothing has been tested on
-Windows. Next, in order:
+Phases 1 and 2 of `docs/superpowers/plans/2026-12-28-roadmap.md` are done: the PC was measured, and
+the launcher comes back to the front and draws the Showcase at 4K, with fake windows and test
+covers. No real game and no TV have been tried. Next: write the plan of phase 3, then its code.
 
-1. Run `docs/windows-checks.md` with the user, one check at a time, and fill in its results table.
-   Several need them: turning the TV off, changing the controller connection, opening games. Tell
-   them exactly what to do.
-2. Update the design with what the results change. If one changes behavior, ask the user.
-3. Write the implementation plan in `docs/superpowers/plans/`, then the code.
+- `crates/core`: logic without Windows calls. `crates/agent`: background process. `crates/ui`:
+  interface.
+- Build with `CARGO_TARGET_DIR` set to a short path outside the repository, as long paths fail.
+- `tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>`
+  repeats the return proof, after `cargo build -p tv-agent --bins --examples`. It takes the screen
+  and clicks its own window.
+- `tv-ui --bench <seconds> --games <n> --size 3840x2160 --log <file>`, in release, repeats the 4K
+  measurement.
+- The user does not want tests that need them to click or to use the controller.
 
 ## Working with the user
 

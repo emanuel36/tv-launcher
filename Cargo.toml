@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/agent", "crates/ui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+tv-core = { path = "crates/core" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+slint = { version = "~1.19", features = ["renderer-femtovg-wgpu", "unstable-wgpu-30"] }
+slint-build = "~1.19"
+windows = "0.101"

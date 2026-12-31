@@ -1,0 +1,13 @@
+[package]
+name = "tv-ui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+tv-core.workspace = true
+image.workspace = true
+slint.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true

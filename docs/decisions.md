@@ -1,6 +1,6 @@
 # Decisions
 
-History of the design conversation, from 2026-12-24 to 2026-12-26.
+History of the design conversation, from 2026-12-24 to 2026-12-28.
 
 ## Why this exists
 
@@ -87,3 +87,17 @@ Decided with the user on 2026-12-25 and 2026-12-26:
   found the right game for 19 of 26 names.
 - **Search button:** Y in Choose games. The user asked for "an option to search"; reading it as a
   search of the PC, and not of the list, is still to be confirmed.
+
+## Changes after the first checks on the PC
+
+Proposed after running part of `docs/windows-checks.md`, and accepted by the user on 2026-12-28:
+
+1. **Battery:** the user's controller reports none, so it shows only the icon. Percentage and bars
+   stay for controllers that report them.
+2. **Refresh rate:** the TV goes up to 4K at 60 Hz. 120 Hz is no longer a target.
+3. **Steam art:** the larger files are downloaded, instead of using the small local ones.
+4. **Games without a store:** the Steam store is searched first, without a key, and SteamGridDB
+   became optional. This reverses "One online source", since Steam had both of the user's games.
+5. **Search:** game folders come before the Start menu, where the user's games do not appear.
+6. **Controller tests:** the user chose to go on without more of them. The Xbox button, the
+   disconnection and the drift remain unconfirmed on the real controller.

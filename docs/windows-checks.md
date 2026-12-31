@@ -1007,36 +1007,36 @@ the user agrees. For session B, write the controller and the connection; for D, 
 
 | Id | Result | Evidence | Decision |
 |---|---|---|---|
-| A1 | | | |
-| A2 | | | |
-| A3 | | | |
-| A4 | | | |
-| A5 | | | |
-| A6 | | | |
+| A1 | pass | Windows 11 Pro 26H2, build 26300. Smart App Control off in the registry. GTX 1660 SUPER, 16 GB of RAM. Rust 1.101, Build Tools 2022 and Git installed; an unsigned "hello world" built on the PC ran | None |
+| A2 | partial | Both installed games and 228980 listed once, all with state 4. Not compared while updating | Proposed: skip 228980, as designed |
+| A3 | partial | Local covers are 300x450 (some 600x900) and backgrounds 1920x620. The Steam servers have 600x900 and 3840x1240 for all 4 games installed on this PC | Proposed: download the 2x files; the cover is still enlarged 1.5 times at 4K, to judge in E2 |
+| A4 | partial | `Playtime` and `LastPlayed` found in localconfig.vdf. For one game its date was 3 days older than `LastPlayed` in the appmanifest | Proposed: hours from localconfig.vdf, date from the newest of the two files |
+| A5 | partial | The Start menu has no shortcut for the 2 games without a store; both are found in `C:\Games`. Ignoring installers, uninstallers and anti-cheat, the largest .exe is the game in both | Proposed: the folder search is essential, not an extra |
+| A6 | partial | Icons are really 256x256 and product names are exact. The Steam store has an exact name match, with 2x art, for both games. SteamGridDB not tested, as it needs a key | Proposed: search Steam first and make the SteamGridDB key optional |
 | A7 | | | |
-| B1 | | | |
-| B2 | | | |
-| B3 | | | |
-| B4 | | | |
-| B5 | | | |
+| B1 | partial | GameSir-vendor pad (VID 3537, PID 1098) on USB, very probably its 2.4 GHz dongle. Windows calls it "Xbox 360 Controller for Windows"; the real model is not exposed. Buttons not pressed yet | Proposed: show "Xbox controller". Model to be confirmed by the user |
+| B2 | fail | Same pad. XInput: wired, full. Windows.Gaming.Input: 1000 of 1000, which looks like a placeholder. No battery property in Windows | Proposed: treat XInput "wired" as "no battery information" and show only the icon. SDL would probably report a false 100% |
+| B3 | partial | Same pad. Seen as wired USB; only the text "2.4G" suggests a dongle. No charging state | Proposed: leave connection and charging out when unknown |
+| B4 | fail | Same pad. No battery level, so no warning and no time left | Proposed: hide both for controllers without battery information |
+| B5 | partial | Same pad. 636 samples in 10 s, all exactly 0. The pad may have been off or have its own dead zone | To repeat with the user |
 | B6 | | | |
-| B7 | | | |
-| B8 | | | |
-| B9 | | | |
-| B10 | | | |
+| B7 | partial | XInput ordinal 100 answers; the button was not pressed. `UseNexusForGameBarEnabled` is missing and Game Bar was running | To test with the user |
+| B8 | partial | XInput is read from a process without a window, with another program in front. No press yet. Windows.Gaming.Input gave no fresh data without focus | Proposed: XInput for input in the background |
+| B9 | partial | Steam open without a game: no virtual controller | To repeat with a game running |
+| B10 | partial | One pad listed once in XInput, Windows.Gaming.Input, HID and raw input | A second controller is still to test |
 | B11 | | | |
-| C1 | | | |
+| C1 | partial | Monitor identified with valid EDID ids and connector. The TV seen before is stored with its own ids and name. A virtual display driver is installed | Proposed: ignore virtual displays in Known displays |
 | C2 | | | |
 | C3 | | | |
-| C4 | | | |
-| C5 | | | |
-| C6 | | | |
+| C4 | partial | From the stored EDID of the TV: up to 3840x2160 at 60 Hz, no 120 Hz. Windows also has a 4K 30 Hz mode saved for it | Proposed: keep the option; here it only guarantees 4K at 60 Hz |
+| C5 | partial | The stored EDID announces HDR10 and HLG over HDMI 2.0. The monitor has no HDR, so changing it was not tested | To test on the TV |
+| C6 | partial | `IPolicyConfig` exists and answers. The output of the monitor has exactly the display's EDID name, followed by the driver's | Proposed: match output and display by name. Changing it is still to test |
 | C7 | | | |
 | C8 | | | |
-| C9 | | | |
+| C9 | partial | Screen turns off after 5 minutes, sleep never, no screen saver file | Proposed: `SetThreadExecutionState` on each controller input is required |
 | D1 | | | |
-| D2 | | | |
-| D3 | | | |
+| D2 | partial | Fake windows, resident process. Game closed with another program in front: 10 of 10, only with a harmless key (`0xE8`) first, 0.3 s. Game still open: 10 of 10, only by minimizing it first, 0.3 s. Game closed with nothing else open: the launcher is already in front, so no method was needed (15 of 15). A process created after the click needs neither method | Use both methods from the agent. Never send the key while a game runs. Not tested: real games, launcher minimized, from the desktop (phase 3); after playing with only the controller (phase 4) |
+| D3 | partial | The end of a fake game is seen 1 s after its last process closes. Its copy started before it closed, so there was no gap; a gap is only covered by a unit test | Watch the processes inside the game folder. Repeat with real games in phases 3 and 4 |
 | D4 | | | |
 | D5 | | | |
 | D6 | | | |
@@ -1045,14 +1045,14 @@ the user agrees. For session B, write the controller and the connection; for D, 
 | D9 | | | |
 | D10 | | | |
 | D11 | | | |
-| E1 | | | |
+| E1 | partial | Slint 1.19 with wgpu 30, drawing at 3840x2160 on the 1080p monitor at 144 Hz, with 2, 3, 5 and 30 games: every frame within 16.6 ms, p99 of 7.2 ms at most, 1 frame drawn while still | Draw at full 4K. Not tested: the user's opinion of the look and movement, the time from press to motion and one game (phase 3); output to the TV (phase 5) |
 | E2 | | | |
 | E3 | | | |
 | E4 | | | |
 | E5 | | | |
 | E6 | | | |
-| F1 | | | |
-| F2 | | | |
+| F1 | partial | S3 is available; hibernation is off, so sleep cannot become hibernation | Still to test the call |
+| F2 | partial | Windows does not ask for sign-in after sleep on mains power | Waking with the controller still to test |
 | F3 | | | |
 | F4 | | | |
 | F5 | | | |
