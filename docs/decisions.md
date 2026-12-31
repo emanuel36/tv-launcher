@@ -188,8 +188,10 @@ Later on the same day, after more use:
 
 1. **Mouse:** it takes the launcher away on every display, and not only on those that start by
    themselves. This replaces the rule of the feasibility review. The mouse does not count while the
-   controller is in use.
+   controller is in use, nor before it, if the launcher was opened or restored with the mouse.
 2. **Low battery warning:** the option only shows while a controller that reports its battery is
    connected. "Almost empty" counts when it is read twice in a row.
 3. **Sounds:** made six times louder and twice as long, and then put back at the request of the
    user.
+4. **Closing its window** from Windows is the same as Exit. It used to open again, as after an
+   error.

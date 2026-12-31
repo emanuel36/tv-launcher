@@ -158,6 +158,8 @@ pub fn run(options: Options) -> Outcome<()> {
             launcher.follow_tv(Some(Happened::Called));
             // Ready before the interface asks for them.
             launcher.find_games(false);
+            // From the Start menu.
+            launcher.come_by_mouse();
             launcher.open_ui()
         }
     };
@@ -209,6 +211,8 @@ struct Launcher {
     /// Times left to bring the interface to the front, and who wants it there.
     tries: u32,
     asked: Asked,
+    /// It comes to the front because of this program, and not of a click.
+    is_called: bool,
     /// Windows that were minimized for it.
     minimized: Vec<HWND>,
     was_in_front: bool,
@@ -286,6 +290,7 @@ impl Launcher {
             section: None,
             tries: 0,
             asked: Asked::default(),
+            is_called: false,
             minimized: Vec::new(),
             was_in_front: false,
             session: Session::new(),
@@ -361,7 +366,7 @@ impl Launcher {
             if in_front && !self.was_in_front {
                 // The user may still hold a button of the game that closed.
                 self.pads.ignore_held();
-                self.ignore_mouse();
+                self.arrive();
                 // Only here, as it is still in front for a moment after it is minimized.
                 self.tv.is_away = false;
                 if matches!(self.session.status(), Status::Running(_)) {
@@ -468,7 +473,7 @@ impl Launcher {
                 return Ok(false);
             }
             Event::Tv(news) => self.hear_tv(news),
-            Event::Signal(Signal::Open) | Event::Tray(Choice::Open) => self.show(),
+            Event::Signal(Signal::Open) | Event::Tray(Choice::Open) => self.show_by_mouse(),
             Event::Tray(Choice::Settings) => self.show_section(Section::Settings),
             Event::Tray(Choice::ChooseGames) => self.show_section(Section::ChooseGames),
             Event::Tray(Choice::Startup) => {
@@ -481,9 +486,15 @@ impl Launcher {
                 return Ok(false);
             }
             Event::UiClosed(number) if Some(number) == current => {
-                if let Some(mut ui) = self.ui.take() {
-                    let code = ui.process.wait().ok().and_then(|status| status.code());
-                    self.log(format!("interface closed by itself: {code:?}"));
+                let ui = self.ui.take();
+                let code = ui.and_then(|mut ui| ui.process.wait().ok()?.code());
+                self.log(format!("interface closed by itself: {code:?}"));
+                // Without an error, the user closed its window, which is the same as Exit. While a
+                // game is open, it is needed again later. Windows may also be ending.
+                if code == Some(0) && self.current.is_none() && self.may_open() {
+                    self.close_ui();
+                    self.follow_tv(Some(Happened::Exit));
+                    return Ok(true);
                 }
                 // Over a running game, it waits until the game ends.
                 if self
@@ -568,6 +579,7 @@ impl Launcher {
             is_ready: false,
         });
         self.is_covering = false;
+        self.is_called = true;
         self.log("interface opened");
         Ok(())
     }
@@ -636,6 +648,7 @@ impl Launcher {
     /// The same, but starts to try in the next turn of the loop.
     fn come_soon(&mut self, asked: Asked) {
         (self.tries, self.asked) = (TRIES, asked);
+        self.is_called = !self.is_ui_in_front();
         self.minimized.clear();
     }
 
@@ -664,6 +677,7 @@ impl Launcher {
         }
         self.tries = self.tries.saturating_sub(1);
         if self.tries == 0 {
+            self.is_called = false;
             // It did not help, so the user gets back what was there.
             for window in self.minimized.drain(..).rev() {
                 restore(window);
@@ -727,7 +741,7 @@ impl Launcher {
         }
         let in_use = samples.iter().flatten().any(Sample::in_use);
         if in_use {
-            self.ignore_mouse_for_hands();
+            self.use_controller();
         }
         if self.awake.update(now, in_use) {
             system::keep_awake();
@@ -824,7 +838,7 @@ impl Launcher {
     /// The same, on one of its screens.
     fn show_section(&mut self, section: Section) {
         self.section = Some(section);
-        self.show();
+        self.show_by_mouse();
     }
 }
 

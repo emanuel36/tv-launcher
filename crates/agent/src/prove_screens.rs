@@ -9,18 +9,19 @@ use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
 
-use tv_core::gesture::MENU;
+use tv_core::gesture::{GUIDE, MENU};
 use tv_core::rows::Row;
 use tv_core::settings::Settings;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Storage::FileSystem::{
     DDD_EXACT_MATCH_ON_REMOVE, DDD_REMOVE_DEFINITION, DEFINE_DOS_DEVICE_FLAGS, DefineDosDeviceW,
     GetLogicalDrives,
 };
-use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetCursorPos, WM_CLOSE};
 use windows::core::HSTRING;
 
 use crate::browse;
-use crate::foreground::{foreground, size_on_screen};
+use crate::foreground::{Asked, bring_to_front, foreground, main_window, restore, size_on_screen};
 use crate::launcher::SETTINGS;
 use crate::processes::{pids_in_folder, real_path};
 use crate::prove_during_game::{hold, is_ui_in_front};
@@ -72,6 +73,8 @@ pub enum Case {
     Tray,
     /// The mouse takes the interface away, on a display that was not chosen.
     Mouse,
+    /// The window is closed as the taskbar does, and stays closed until the user calls.
+    Close,
 }
 
 impl Case {
@@ -85,6 +88,7 @@ impl Case {
             "hide" => Self::Hide,
             "tray" => Self::Tray,
             "mouse" => Self::Mouse,
+            "close" => Self::Close,
             _ => return None,
         })
     }
@@ -157,6 +161,7 @@ impl Proof {
             Case::Hide => self.hide(),
             Case::Tray => self.use_tray(),
             Case::Mouse => self.move_mouse(),
+            Case::Close => self.close_window(),
         }
     }
 
@@ -361,7 +366,11 @@ impl Proof {
         go(0)?;
         // It does not count right after the interface comes.
         sleep(Duration::from_millis(2500));
-        go(10)?;
+        go(-200)?;
+        self.expect_front(true, "it stays for whoever opened it with the mouse")?;
+        self.press(&[LB])?;
+        sleep(Duration::from_secs(1));
+        go(-190)?;
         self.expect_front(true, "a bump does nothing")?;
         // As Steam does with a stick.
         fs::write(&self.pad, format!("{LB:04x}"))?;
@@ -374,8 +383,38 @@ impl Proof {
         self.expect_front(false, "the mouse minimizes it")?;
         self.press(&[A])?;
         self.expect_front(true, "a button brings it back")?;
+        sleep(Duration::from_secs(2));
+        go(0)?;
+        self.expect_front(false, "the mouse minimizes it again")?;
+        // As a click on the taskbar does.
+        let window = self.window()?;
+        restore(window);
+        bring_to_front(window, &[], &[], Asked::ByUser);
+        self.expect_front(true, "a click brings it back")?;
+        sleep(Duration::from_millis(1500));
+        go(300)?;
+        self.expect_front(true, "it stays after that")?;
         unsafe { SetCursorPos(place.0, place.1)? };
         Ok(())
+    }
+
+    fn close_window(&mut self) -> Outcome<()> {
+        let window = self.window()?;
+        unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0))? };
+        if !self.stage.is_gone(CLOSES)? {
+            return Err("the interface did not close".into());
+        }
+        sleep(Duration::from_secs(2));
+        if self.stage.ui()?.is_some() {
+            return Err("it opened again by itself".into());
+        }
+        self.press(&[GUIDE])?;
+        self.wait_for_ui()
+    }
+
+    fn window(&self) -> Outcome<HWND> {
+        let ui = self.stage.ui()?.ok_or("there is no interface")?;
+        Ok(main_window(&[ui]).ok_or("the interface has no window")?)
     }
 
     /// Whether the interface is in front, once it had time to leave or to come.

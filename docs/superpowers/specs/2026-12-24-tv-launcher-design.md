@@ -117,7 +117,10 @@ takes care of both.
 **Mouse:** real movement, above a small threshold, minimizes the launcher; any controller button
 brings it back, except over another program in full screen, which may be using the controller. It
 applies on every display, but never during a game, while Big Picture is open or while the
-controller is in use, as Steam may move the pointer with its sticks.
+controller is in use, as Steam may move the pointer with its sticks. Whoever opens or restores the
+launcher with the mouse can move it: it only counts after the controller is used.
+
+**Closing the window** from Windows, such as from the taskbar or with Alt+F4, is the same as Exit.
 
 **Windows sign-in:** the app only starts after sign-in. If Windows asks for a PIN at startup or
 after sleep, a keyboard is needed. That is solved in Windows, not in the app.

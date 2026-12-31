@@ -23,8 +23,6 @@ const SAVE_AGAIN: Duration = Duration::from_secs(10);
 
 /// How long the pointer does not count after the interface or the display changes.
 const POINTER: Duration = Duration::from_secs(2);
-/// The same after the controller is used, as Steam may move the pointer with its sticks.
-const HANDS: Duration = Duration::from_millis(500);
 
 /// Decides when to tell Windows that someone is using the controller.
 #[derive(Debug, Default)]
@@ -272,8 +270,27 @@ impl Launcher {
     }
 
     /// The controller is in use.
-    pub(super) fn ignore_mouse_for_hands(&mut self) {
-        self.tv.mouse.ignore_until(self.now() + HANDS);
+    pub(super) fn use_controller(&mut self) {
+        self.tv.mouse.use_controller(self.now());
+    }
+
+    /// The interface is in front now. If this program did not bring it, a click did.
+    pub(super) fn arrive(&mut self) {
+        self.ignore_mouse();
+        if !std::mem::take(&mut self.is_called) {
+            self.come_by_mouse();
+        }
+    }
+
+    /// Whoever wants the interface used the mouse for that.
+    pub(super) fn come_by_mouse(&mut self) {
+        self.tv.mouse.wait_for_controller();
+    }
+
+    /// Shows it to them.
+    pub(super) fn show_by_mouse(&mut self) {
+        self.come_by_mouse();
+        self.show();
     }
 
     /// Takes the interface out of the way of whoever uses the mouse.
@@ -310,6 +327,8 @@ impl Launcher {
             self.close_ui();
         }
         self.has_exited = false;
+        // Nobody asked for it with the mouse this time.
+        self.tv.mouse = MouseAway::default();
         if !self.may_open() {
             return;
         }
