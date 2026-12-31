@@ -254,7 +254,10 @@ impl App {
         window.set_controller(last.is_some());
         window.set_battery(last.map_or(0, bars));
         let is_opening = matches!(self.screens.status(), Status::Opening(_));
+        let is_lost = self.screens.lost_settings();
+        window.set_warns_battery(!is_lost);
         window.set_warning(match self.screens.view() {
+            _ if is_lost => say(Label::SettingsLost),
             _ if !warns(pads, settings.battery_warning) => SharedString::default(),
             View::Home if !self.resting => say(Label::LowBatteryPlugIn),
             View::Opening(_) if is_opening => say(Label::LowBattery),

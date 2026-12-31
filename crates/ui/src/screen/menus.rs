@@ -1,7 +1,7 @@
 //! The menus: a question and its options.
 
 use tv_core::game::Button::{self, A, B, Down, Up};
-use tv_core::game::{FromUi, Status, Stuck};
+use tv_core::game::{FromUi, Power, Status, Stuck};
 use tv_core::rows::Row;
 use tv_core::texts::Text;
 
@@ -11,6 +11,8 @@ use super::{Place, Screens, View};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Menu {
     Power,
+    /// The same, with a game that may lose something.
+    ConfirmPower(Power),
     /// What can be done with the selected game.
     Options,
     /// There is no game to show.
@@ -59,6 +61,13 @@ impl Screens {
         };
         let (title, body) = match menu {
             Menu::Power => (Text::WhatToDo, None),
+            Menu::ConfirmPower(power) => {
+                let question = match power {
+                    Power::Sleep => Text::SleepQuestion,
+                    Power::ShutDown => Text::ShutDownQuestion,
+                };
+                (question, Some(Text::OpenMayLoseProgress(name)))
+            }
             Menu::Options => (Text::Name(selected()), Some(Text::HowToShowAgain)),
             Menu::Empty => (Text::NoGames, Some(Text::ChooseFromPc)),
             Menu::StillOpening => (Text::StillOpening(name), Some(Text::WaitForIt)),
@@ -89,7 +98,9 @@ impl Screens {
     fn options(&self, menu: Menu) -> Vec<Text> {
         let current = self.current().map(|index| &self.games()[index]);
         match menu {
-            Menu::Power => vec![Text::ExitLauncher, Text::Cancel],
+            Menu::Power => vec![Text::Sleep, Text::ShutDown, Text::ExitLauncher],
+            Menu::ConfirmPower(Power::Sleep) => vec![Text::Cancel, Text::Sleep],
+            Menu::ConfirmPower(Power::ShutDown) => vec![Text::Cancel, Text::ShutDown],
             Menu::Options => vec![Text::HideGame, Text::Cancel],
             Menu::Empty => vec![Text::ChooseGames, Text::OpenSettings],
             Menu::StillOpening => vec![Text::SeeItOpening, Text::Cancel],
@@ -118,8 +129,8 @@ impl Screens {
                 self.open_menu(Menu::Paused);
                 None
             }
-            // It takes the place of the main screen, where B does the same.
-            Menu::Empty => {
+            // The second takes the place of the main screen, where B does the same.
+            Menu::ConfirmPower(_) | Menu::Empty => {
                 self.open_menu(Menu::Power);
                 None
             }
@@ -147,6 +158,8 @@ impl Screens {
             Text::KeepWaiting => self.close(FromUi::KeepWaiting),
             Text::ForceClose => self.close(FromUi::ForceClose),
             Text::Resume | Text::ResumeGame(_) | Text::SeeTheGame => self.see_the_game(),
+            Text::Sleep => self.ask_power(menu, Power::Sleep),
+            Text::ShutDown => self.ask_power(menu, Power::ShutDown),
             Text::ExitLauncher => Some(FromUi::Exit),
             Text::OpenBigPicture => Some(FromUi::BigPicture),
             Text::TryAgain => {
@@ -169,6 +182,16 @@ impl Screens {
             }
             _ => self.leave(menu),
         }
+    }
+
+    /// Asks first if a game may lose something.
+    fn ask_power(&mut self, menu: Menu, power: Power) -> Option<FromUi> {
+        let is_free = matches!(self.status, Status::Idle | Status::TimedOut(_));
+        if is_free || menu != Menu::Power {
+            return Some(FromUi::Power(power));
+        }
+        self.open_menu(Menu::ConfirmPower(power));
+        None
     }
 
     /// Takes the selected game out of the row. The one of the moment only leaves when it ends.

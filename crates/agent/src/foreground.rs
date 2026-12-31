@@ -14,10 +14,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetShellWindow,
-    GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST,
-    HWND_TOPMOST, IsHungAppWindow, IsIconic, IsWindowVisible, PostMessageW, SC_MINIMIZE,
-    SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINDOWPLACEMENT,
+    GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowThreadProcessId, HWND_BOTTOM,
+    HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow, IsIconic, IsWindowVisible, PostMessageW,
+    SC_MINIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINDOWPLACEMENT,
     WM_SYSCOMMAND, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::BOOL;
@@ -186,20 +186,32 @@ pub fn restore(window: HWND) {
 
 /// Keeps a window above the others, or stops doing so, without giving it the front.
 pub fn keep_above(window: HWND, above: bool) {
-    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
-    let place = |after: HWND| {
-        let _ = unsafe { SetWindowPos(window, Some(after), 0, 0, 0, 0, flags) };
-    };
     if above {
-        return place(HWND_TOPMOST);
+        place(window, HWND_TOPMOST);
+        return;
     }
-    place(HWND_NOTOPMOST);
+    place(window, HWND_NOTOPMOST);
     // That leaves it above every other normal window, and so over the one in front.
     let front = foreground();
     let is_topmost = unsafe { GetWindowLongPtrW(front, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0;
     if front != window && !is_desktop(front) && !is_topmost {
-        place(front);
+        go_behind(window, front);
     }
+}
+
+/// Puts a window right behind another one. Windows refuses it if the other is of a program that
+/// runs as administrator, and then it goes behind all of them, as it would cover that program.
+fn go_behind(window: HWND, front: HWND) {
+    if !place(window, front) {
+        place(window, HWND_BOTTOM);
+    }
+}
+
+/// Puts a window after another one, or in one of the places that Windows names, without giving it
+/// the front. Returns whether Windows allowed it.
+fn place(window: HWND, after: HWND) -> bool {
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+    unsafe { SetWindowPos(window, Some(after), 0, 0, 0, 0, flags) }.is_ok()
 }
 
 /// Whether a window is the desktop, the taskbar or nothing at all.
@@ -358,6 +370,11 @@ fn wait_until(done: impl Fn() -> bool) -> bool {
 }
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, HWND_TOP, WINDOW_EX_STYLE, WS_POPUP,
+    };
+    use windows::core::w;
+
     use super::Method::*;
     use super::*;
 
@@ -403,5 +420,38 @@ mod tests {
         let desktop = unsafe { GetShellWindow() };
         assert!(is_desktop(desktop) && !is_full_screen(desktop));
         assert!(is_desktop(HWND::default()));
+    }
+
+    /// A window that is never shown.
+    fn new_window() -> HWND {
+        let (class, style) = (w!("STATIC"), WS_POPUP);
+        let ex = WINDOW_EX_STYLE(0);
+        unsafe { CreateWindowExW(ex, class, None, style, 0, 0, 9, 9, None, None, None, None) }
+            .unwrap()
+    }
+
+    fn is_below(window: HWND, other: HWND) -> bool {
+        let windows = every_window();
+        let place = |it| windows.iter().position(|window| *window == it).unwrap();
+        place(window) > place(other)
+    }
+
+    #[test]
+    fn it_leaves_the_screen_even_if_windows_refuses_the_place() {
+        let (game, launcher, gone) = (new_window(), new_window(), new_window());
+        unsafe { DestroyWindow(gone) }.unwrap();
+        place(launcher, HWND_TOP);
+        go_behind(launcher, game);
+        assert!(is_below(launcher, game));
+
+        place(launcher, HWND_TOP);
+        assert!(!is_below(launcher, game));
+        // As with the window of a game that runs as administrator.
+        assert!(!place(launcher, gone));
+        go_behind(launcher, gone);
+        assert!(is_below(launcher, game));
+        for window in [game, launcher] {
+            unsafe { DestroyWindow(window) }.unwrap();
+        }
     }
 }

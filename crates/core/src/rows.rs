@@ -22,6 +22,7 @@ pub enum Row {
     TextSize,
     Sounds,
     Audio,
+    Startup,
     Mouse,
 }
 
@@ -38,7 +39,7 @@ const LANGUAGES: [Option<Language>; 4] = [
 
 impl Row {
     /// In the order of the screen. Those of a category are together.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::KnownDisplays,
         Self::Delay,
         Self::BestMode,
@@ -53,6 +54,7 @@ impl Row {
         Self::TextSize,
         Self::Sounds,
         Self::Audio,
+        Self::Startup,
         Self::Mouse,
     ];
 
@@ -70,7 +72,7 @@ impl Row {
             Self::Steam | Self::ChooseGames | Self::SortBy => Label::Games,
             Self::ButtonIcons | Self::BatteryWarning => Label::Controller,
             Self::Language | Self::Animations | Self::TextSize | Self::Sounds => Label::Appearance,
-            Self::Audio | Self::Mouse => Label::System,
+            Self::Audio | Self::Startup | Self::Mouse => Label::System,
         }
     }
 
@@ -90,6 +92,7 @@ impl Row {
             Self::TextSize => Label::TextSize,
             Self::Sounds => Label::Sounds,
             Self::Audio => Label::Audio,
+            Self::Startup => Label::Startup,
             Self::Mouse => Label::Mouse,
         }
     }
@@ -99,7 +102,9 @@ impl Row {
         match self {
             Self::KnownDisplays | Self::ChooseGames => &[],
             Self::Delay => &[Label::None, Label::FiveSeconds, Label::TenSeconds],
-            Self::BestMode | Self::Hdr | Self::Steam | Self::Mouse => &[Label::On, Label::Off],
+            Self::BestMode | Self::Hdr | Self::Steam | Self::Startup | Self::Mouse => {
+                &[Label::On, Label::Off]
+            }
             Self::SortBy => &[Label::LastPlayed, Label::ByName, Label::MostPlayed],
             Self::ButtonIcons => &[Label::Automatic, Label::Xbox, Label::PlayStation],
             Self::BatteryWarning => &[Label::At20, Label::At10, Label::Never],
@@ -132,6 +137,7 @@ impl Row {
             Self::TextSize => usize::from(settings.large_text),
             Self::Sounds => usize::from(settings.sounds),
             Self::Audio => usize::from(!settings.sound),
+            Self::Startup => usize::from(!settings.startup),
             Self::Mouse => usize::from(!settings.mouse),
         }
     }
@@ -156,6 +162,7 @@ impl Row {
             Self::TextSize => settings.large_text = !is_first,
             Self::Sounds => settings.sounds = !is_first,
             Self::Audio => settings.sound = is_first,
+            Self::Startup => settings.startup = is_first,
             Self::Mouse => settings.mouse = is_first,
         }
     }
@@ -172,7 +179,7 @@ mod tests {
     fn every_row_goes_through_its_values() {
         for row in Row::ALL {
             let mut settings = Settings::default();
-            let default = usize::from(row == Row::Delay);
+            let default = usize::from(matches!(row, Row::Delay | Row::Startup));
             assert_eq!(row.value(&settings), default, "{row:?}");
             for value in 0..row.values().len() {
                 row.set(&mut settings, value);

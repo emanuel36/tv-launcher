@@ -25,8 +25,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_MOUSE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
     MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DEVICE_NOTIFY_CALLBACK, PostMessageW, SetCursorPos};
-use windows::core::GUID;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DEVICE_NOTIFY_CALLBACK, FindWindowW, PBT_APMRESUMEAUTOMATIC, PostMessageW, SendMessageW,
+    SetCursorPos, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION,
+};
+use windows::core::{GUID, w};
 
 use crate::displays::{self, Screen};
 use crate::files;
@@ -84,6 +87,12 @@ pub enum Case {
     Mouse,
     /// The controller keeps the screen on.
     Awake,
+    /// Windows ends with a game open.
+    End,
+    /// Another program does not let Windows end.
+    Kept,
+    /// The PC wakes up with another mode.
+    Wake,
 }
 
 impl Case {
@@ -101,6 +110,9 @@ impl Case {
             "crash" => Self::Crash,
             "mouse" => Self::Mouse,
             "awake" => Self::Awake,
+            "end" => Self::End,
+            "kept" => Self::Kept,
+            "wake" => Self::Wake,
             _ => return None,
         })
     }
@@ -238,6 +250,13 @@ impl State {
     }
 }
 
+/// Sends to the launcher what Windows would.
+fn tell(message: u32, first: usize) -> Outcome<isize> {
+    let window = unsafe { FindWindowW(w!("TvLauncherDisplays"), None)? };
+    let result = unsafe { SendMessageW(window, message, Some(WPARAM(first)), Some(LPARAM(0))) };
+    Ok(result.0)
+}
+
 struct Proof<'a> {
     stage: Stage,
     command: Command,
@@ -265,8 +284,8 @@ impl Proof<'_> {
             Case::Connect => self.start(&mut steps)?,
             Case::Exit => {
                 self.start(&mut steps)?;
-                // The menu of the launcher, with Exit first.
-                self.press(&[B, A])?;
+                // The menu of the launcher, with Exit in the end.
+                self.press(&[B, DOWN, DOWN, A])?;
                 steps.push(("it closes", self.is_closed(3 * SECOND)?));
                 steps.push(("undone in 5 s", self.is_state(self.before.clone(), UNDONE)?));
                 let opens = |stage: &Stage| Ok(stage.ui()?.is_some());
@@ -338,6 +357,52 @@ impl Proof<'_> {
             Case::Crash => self.crash(&mut steps)?,
             Case::Mouse => self.move_mouse(&mut steps)?,
             Case::Awake => self.stay_awake(&mut steps)?,
+            Case::End => {
+                self.start(&mut steps)?;
+                steps.push(("the game opens", self.open_game()?));
+                let before = self.stage.played();
+                steps.push(("Windows may end", tell(WM_QUERYENDSESSION, 0)? == 1));
+                let start = Instant::now();
+                tell(WM_ENDSESSION, 1)?;
+                let time = self.took("Windows was let go", start)?;
+                steps.push(("in less than 4 s", time < 4.0));
+                // By then, everything is done already.
+                steps.push(("undone", State::now()? == *self.before));
+                steps.push(("the time is saved", self.stage.played() != before));
+                steps.push(("the launcher closes", self.stage.is_gone(SECOND)?));
+                steps.push(("and the agent", self.stage.is_over(SECOND)?));
+            }
+            Case::Kept => {
+                self.start(&mut steps)?;
+                let ui = self.stage.ui()?.ok_or("no interface")?;
+                tell(WM_QUERYENDSESSION, 0)?;
+                sleep(SECOND);
+                trip::end(ui)?;
+                let opens = |stage: &Stage| Ok(stage.ui()?.is_some_and(|new| new != ui));
+                let opened = self.stage.wait_until(5 * SECOND, opens)?;
+                steps.push(("nothing opens meanwhile", !opened));
+                tell(WM_ENDSESSION, 0)?;
+                let opened = self.stage.wait_until(5 * SECOND, opens)?;
+                steps.push(("then it opens", opened));
+                sleep(2 * SECOND);
+                steps.push(("nothing is undone", State::now()? == self.tv));
+            }
+            Case::Wake => {
+                self.start(&mut steps)?;
+                let other = Mode {
+                    hz: GAME_HZ,
+                    ..self.tv.mode
+                };
+                the_screen()?.set_mode(other)?;
+                sleep(3 * SECOND);
+                let is_other = the_screen()?.mode() == Some(other);
+                steps.push(("another mode", is_other));
+                tell(WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC as usize)?;
+                steps.push(("its mode is back", self.is_state(self.tv.clone(), UNDONE)?));
+                let came = self.stage.wait_until(5 * SECOND, is_ui_in_front)?;
+                steps.push(("it is in front", came));
+                steps.push(("it fills the screen", self.is_filling()?));
+            }
         }
         Ok(steps)
     }

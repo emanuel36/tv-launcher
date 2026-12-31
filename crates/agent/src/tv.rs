@@ -10,30 +10,37 @@ use std::time::{Duration, Instant};
 
 use tv_core::displays::{Display, Mode};
 use tv_core::settings::Settings;
-use tv_core::tv_session::Before;
+use tv_core::tv_session::{Before, HdrUndo};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DBT_DEVTYP_DEVICEINTERFACE, DEV_BROADCAST_DEVICEINTERFACE_W,
     DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DispatchMessageW, GetMessageW, MSG,
-    RegisterClassW, RegisterDeviceNotificationW, WINDOW_EX_STYLE, WM_DEVICECHANGE,
-    WM_DISPLAYCHANGE, WNDCLASSW, WS_POPUP,
+    PBT_APMRESUMEAUTOMATIC, RegisterClassW, RegisterDeviceNotificationW, WINDOW_EX_STYLE,
+    WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION,
+    WNDCLASSW, WS_POPUP,
 };
 use windows::core::{GUID, Result, w};
 
 use crate::displays::{self, Screen};
 use crate::files;
 use crate::settings_file::SettingsFile;
-use crate::sound::{self, Sound};
+use crate::sound::Sound;
 
 /// Windows tells of a change several times in a row.
 const SETTLE: Duration = Duration::from_secs(1);
 /// After signing in, a display may be ready later without any notice.
-const EARLY: Duration = Duration::from_secs(60);
+pub const EARLY: Duration = Duration::from_secs(60);
 const LOOK_EARLY: Duration = Duration::from_secs(2);
 /// The sound of a display may be ready after its picture.
 const FIND_SOUND: Duration = Duration::from_secs(20);
 const TRY_SOUND: Duration = Duration::from_secs(1);
+/// What could not be undone is tried again for this long, such as the sound of a headset that
+/// connects late.
+const UNDO_AGAIN: Duration = Duration::from_secs(60);
+const TRY_UNDO: Duration = Duration::from_secs(1);
+/// Windows waits about 5 s for each program when it ends.
+const END: Duration = Duration::from_secs(4);
 /// How often to see which output has the sound.
 const LOOK_SOUND: Duration = Duration::from_secs(30);
 /// How often the thread wakes up while something is about to happen, and otherwise.
@@ -70,12 +77,23 @@ pub enum News {
     Ready,
     /// A line for the log.
     Note(String),
+    /// Windows wants to end, and may still not do it.
+    Asked,
+    /// It did not end.
+    Kept,
+    /// It ends now, and waits a few seconds for an answer.
+    Ending(Sender<()>),
+    /// The PC slept and woke up.
+    Woke,
 }
 
 enum Work {
     Order(Order),
     /// Windows says that something about the displays changed.
     Changed,
+    Woke,
+    /// Something that only matters to the main loop.
+    Pass(News),
 }
 
 /// The displays in use now, as the launcher should see them.
@@ -109,6 +127,20 @@ pub fn start(options: Options, tell: impl Fn(News) + Send + 'static) -> Sender<O
     orders
 }
 
+/// While displays may appear without notice: after signing in and after waking up.
+#[derive(Debug)]
+struct Early(Duration);
+
+impl Early {
+    fn from(now: Duration) -> Self {
+        Self(now + EARLY)
+    }
+
+    fn is_on(&self, now: Duration) -> bool {
+        now < self.0
+    }
+}
+
 /// Waits until a series of events ends.
 #[derive(Debug, Default)]
 struct Settle(Option<Duration>);
@@ -136,11 +168,14 @@ struct Worker<T> {
     sound: Option<Sound>,
     screens: Vec<Screen>,
     settle: Settle,
+    early: Early,
     /// What the fake file had.
     was_fake: Option<String>,
     next_look: Duration,
     next_sound: Duration,
     session: Option<Session>,
+    /// Until when to go on undoing the last one, and when to try again.
+    undoing: Option<(Duration, Duration)>,
 }
 
 /// What was done to the display of the session.
@@ -163,10 +198,12 @@ impl<T: Fn(News)> Worker<T> {
             sound: Sound::new().ok(),
             screens: Vec::new(),
             settle: Settle::default(),
+            early: Early::from(Duration::ZERO),
             was_fake: None,
             next_look: Duration::ZERO,
             next_sound: Duration::ZERO,
             session: None,
+            undoing: None,
             options,
             tell,
         }
@@ -177,11 +214,14 @@ impl<T: Fn(News)> Worker<T> {
             self.turn();
             let is_finding = self.session.as_ref().is_some_and(|it| it.finding.is_some());
             let is_busy = is_finding
+                || self.undoing.is_some()
                 || self.settle.0.is_some()
                 || self.options.fake.is_some()
-                || self.now() < EARLY;
+                || self.early.is_on(self.now());
             match work.recv_timeout(if is_busy { BUSY } else { CALM }) {
                 Ok(Work::Changed) => self.settle.event(self.now()),
+                Ok(Work::Woke) => self.wake_up(),
+                Ok(Work::Pass(news)) => (self.tell)(news),
                 Ok(Work::Order(Order::Apply { id, only_sound })) => self.apply(id, only_sound),
                 Ok(Work::Order(Order::Undo(done))) => {
                     self.undo();
@@ -212,7 +252,7 @@ impl<T: Fn(News)> Worker<T> {
         let now = self.now();
         if self.settle.due(now) {
             self.look(true);
-        } else if now < EARLY && now >= self.next_look {
+        } else if self.early.is_on(now) && now >= self.next_look {
             self.next_look = now + LOOK_EARLY;
             self.look(false);
         }
@@ -221,10 +261,29 @@ impl<T: Fn(News)> Worker<T> {
         {
             self.find_sound();
         }
+        if let Some((until, next)) = self.undoing
+            && now >= next
+        {
+            self.undo_again(now >= until);
+        }
         if now >= self.next_sound && self.settle.0.is_none() {
             self.next_sound = now + LOOK_SOUND;
             self.look_at_sound();
         }
+    }
+
+    /// Looks for the displays again, and for the sound of the one of the session.
+    fn wake_up(&mut self) {
+        let now = self.now();
+        self.early = Early::from(now);
+        self.next_look = now;
+        self.settle.event(now);
+        let with_sound = self.session.as_mut().filter(|it| it.output.is_some());
+        if let Some(session) = with_sound {
+            session.output = None;
+            session.finding = Some((now + EARLY, now + TRY_SOUND));
+        }
+        (self.tell)(News::Woke);
     }
 
     /// Sees which displays there are. `is_change` tells of them even if they are the same, as
@@ -341,7 +400,7 @@ impl<T: Fn(News)> Worker<T> {
         if let Some(current) = &current {
             self.before.saw_sound(current, *current == output);
         }
-        self.before.start_sound();
+        self.before.start_sound(&output);
         self.save();
         if current.as_ref() != Some(&output) {
             let moved = self.sound.as_ref().map(|sound| sound.set_default(&output));
@@ -397,12 +456,30 @@ impl<T: Fn(News)> Worker<T> {
                 Err(error) => format!("mode: {}", error.message()),
             });
         }
-        self.undo_hdr(|_| true);
-        self.undo_sound(is_moved);
+        self.undoing = None;
+        let is_left = self.undo_hdr(|_| true) | self.undo_sound(is_moved, false);
+        self.go_on_undoing(is_left);
+    }
+
+    fn go_on_undoing(&mut self, is_left: bool) {
+        let now = self.now();
+        let until = self.undoing.map_or(now + UNDO_AGAIN, |(until, _)| until);
+        self.undoing = is_left.then_some((until, now + TRY_UNDO));
+    }
+
+    /// Tries what is left of the last session, unless another one began.
+    fn undo_again(&mut self, is_last: bool) {
+        let is_left = self.session.is_none()
+            && self.undo_hdr(|_| true) | self.undo_sound(false, is_last)
+            && !is_last;
+        self.go_on_undoing(is_left);
     }
 
     /// Undoes what another run of the program left, or what had to wait for a display.
     fn undo_left(&mut self) {
+        if self.undoing.is_some() {
+            return;
+        }
         let is_waiting = |id: &String| !self.settings.is_auto(id);
         let waiting: Vec<String> = self
             .before
@@ -413,58 +490,84 @@ impl<T: Fn(News)> Worker<T> {
             .collect();
         self.undo_hdr(|id| waiting.iter().any(|it| it == id));
         if !self.screens.iter().any(|screen| self.is_auto(screen)) {
-            self.undo_sound(false);
+            let is_left = self.undo_sound(false, false);
+            self.go_on_undoing(is_left);
         }
     }
 
-    /// Undoes the HDR of the connected displays that pass the filter. The others wait.
-    fn undo_hdr(&mut self, filter: impl Fn(&str) -> bool) {
+    /// Undoes the HDR of the connected displays that pass the filter. The others wait. Returns
+    /// whether one that is connected has to be tried again.
+    fn undo_hdr(&mut self, filter: impl Fn(&str) -> bool) -> bool {
+        let mut is_left = false;
         for screen in self.screens.clone() {
             let id = &screen.display.id;
             if !filter(id) {
                 continue;
             }
-            let Some(was_on) = self.before.hdr.get(id).copied() else {
-                continue;
+            let outcome = match self.before.hdr_to_undo(id, screen.hdr()) {
+                None => continue,
+                Some(HdrUndo::Done) => Ok(()),
+                Some(HdrUndo::Set(is_on)) => screen.set_hdr(is_on).map_err(|it| it.message()),
+                Some(HdrUndo::Later) => Err("its state is not known".into()),
             };
-            if screen.hdr().is_some_and(|is_on| is_on != was_on)
-                && let Err(error) = screen.set_hdr(was_on)
-            {
+            if let Err(error) = outcome {
                 // It stays in the file, for the next time.
-                self.note(format!("HDR: {}", error.message()));
+                self.note_first(format!("HDR: {error}"));
+                is_left = true;
                 continue;
             }
             self.before.hdr.remove(id);
             self.save();
             self.note("HDR undone");
         }
+        is_left
     }
 
-    fn undo_sound(&mut self, changed_by_hand: bool) {
+    /// Gives the sound back, and returns whether to try again.
+    fn undo_sound(&mut self, changed_by_hand: bool, is_last: bool) -> bool {
         if self.before.sound.is_none() {
-            return;
+            return false;
         }
-        if let Some(sound) = &self.sound {
-            let saved = self.before.sound_to_restore(changed_by_hand);
-            match sound::restore(saved, |output| sound.is_available(output)) {
-                Some(output) => {
-                    let outcome = sound.set_default(output);
-                    self.note(match outcome {
-                        Ok(()) => "sound undone".into(),
-                        Err(error) => format!("sound: {}", error.message()),
-                    });
-                }
-                None => self.note("the sound stays where it is"),
+        let outcome = match (&self.sound, self.before.sound_to_restore(changed_by_hand)) {
+            (_, None) => Ok("the sound stays where it is"),
+            (Some(sound), Some(output)) if sound.is_available(output) => {
+                let moved = sound.set_default(output);
+                moved.map(|()| "sound undone").map_err(|it| it.message())
             }
+            _ => Err("its output is not there".into()),
+        };
+        let is_left = self.before.end_sound(outcome.is_ok(), is_last);
+        match outcome {
+            Ok(text) => self.note(text),
+            Err(_) if is_last => self.note("the sound stays where it is"),
+            Err(error) => self.note_first(format!("sound: {error}")),
         }
-        self.before.sound = None;
-        self.save();
+        if !is_left {
+            self.save();
+        }
+        is_left
+    }
+
+    /// Not again for each new try.
+    fn note_first(&self, text: String) {
+        if self.undoing.is_none() {
+            self.note(text);
+        }
     }
 }
 
 thread_local! {
     /// Where the window of this thread sends its notices.
     static CHANGES: RefCell<Option<Sender<Work>>> = const { RefCell::new(None) };
+}
+
+/// Tells the thread of the displays, if it is still there.
+fn pass(work: Work) {
+    CHANGES.with_borrow(|changes| {
+        if let Some(changes) = changes {
+            let _ = changes.send(work);
+        }
+    });
 }
 
 /// Opens a hidden window that hears about displays, and reads its messages until the program ends.
@@ -515,18 +618,35 @@ fn listen(changes: Sender<Work>) -> Result<()> {
 }
 
 extern "system" fn hear(window: HWND, message: u32, first: WPARAM, second: LPARAM) -> LRESULT {
-    if message == WM_DISPLAYCHANGE || message == WM_DEVICECHANGE {
-        CHANGES.with_borrow(|changes| {
-            if let Some(changes) = changes {
-                let _ = changes.send(Work::Changed);
-            }
-        });
+    match message {
+        WM_DISPLAYCHANGE | WM_DEVICECHANGE => pass(Work::Changed),
+        WM_POWERBROADCAST if first.0 as u32 == PBT_APMRESUMEAUTOMATIC => pass(Work::Woke),
+        WM_QUERYENDSESSION => pass(Work::Pass(News::Asked)),
+        WM_ENDSESSION if first.0 == 0 => pass(Work::Pass(News::Kept)),
+        WM_ENDSESSION => {
+            let (done, heard) = channel();
+            pass(Work::Pass(News::Ending(done)));
+            // Windows ends the program when this returns.
+            let _ = heard.recv_timeout(END);
+        }
+        _ => {}
     }
     unsafe { DefWindowProcW(window, message, first, second) }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn looks_often_after_waking_up() {
+        let seconds = Duration::from_secs;
+        let early = Early::from(Duration::ZERO);
+        assert!(early.is_on(seconds(59)));
+        assert!(!early.is_on(seconds(60)));
+        let early = Early::from(seconds(500));
+        assert!(early.is_on(seconds(559)));
+        assert!(!early.is_on(seconds(560)));
+    }
 
     #[test]
     fn asks_again_after_the_last_event() {

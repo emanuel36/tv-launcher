@@ -33,6 +33,8 @@ export component MainWindow inherits Window {
     // Those of the screen that is open.
     in property <[Hint]> hints;
     in property <string> warning;
+    /// Whether the warning is about the controller.
+    in property <bool> warns-battery;
     in property <bool> busy;
     in property <string> opening-note;
     in property <string> menu-title;
@@ -187,6 +189,7 @@ export component MainWindow inherits Window {
 
     if root.warning != "": Toast {
         text: root.warning;
+        has-pad: root.warns-battery;
     }
 
     keys := FocusScope {

@@ -555,7 +555,7 @@ impl Proof {
         steps.push(("the launcher comes", self.tap_for_ui()?));
         sleep(SECOND / 2);
         // Leaves the menu of the game, opens the one of the launcher and chooses to exit.
-        for button in [B, B, A] {
+        for button in [B, B, DOWN, DOWN, A] {
             self.press(button)?;
         }
         let closed = |stage: &Stage| Ok(stage.ui()?.is_none());

@@ -148,6 +148,8 @@ pub enum ToUi {
     /// The controllers that are connected.
     Pads(Vec<Pad>),
     Settings(Box<Settings>),
+    /// The file of the settings had an error, so they are those of a new launcher.
+    SettingsLost,
     /// The ids of the displays that are connected.
     Connected(Vec<String>),
     /// Everything that can be shown. `Games` only has what is.
@@ -178,10 +180,18 @@ pub enum ToUi {
     Paused,
 }
 
+/// What the user can do to the PC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Power {
+    Sleep,
+    ShutDown,
+}
+
 /// From the interface to the agent.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FromUi {
     Ready,
+    Power(Power),
     Play(String),
     BigPicture,
     /// Asks the running game to close.

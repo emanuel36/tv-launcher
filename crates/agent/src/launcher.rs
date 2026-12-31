@@ -10,12 +10,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, sleep};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tv_core::battery::{Battery, Pad};
 use tv_core::call::{Front, Reaction, react};
 use tv_core::displays::Mode;
-use tv_core::game::{Button, FromUi, Game, Status, ToUi, from_line, to_line};
+use tv_core::game::{Button, FromUi, Game, Power, Status, ToUi, from_line, to_line};
 use tv_core::gesture::Gesture;
 use tv_core::pad_input::Sample;
 use tv_core::pads::{Pads, SLOTS};
@@ -35,8 +35,10 @@ use crate::foreground::{
 };
 use crate::pad_source::{PadFile, PadSource};
 use crate::played::Played;
+use crate::power::{self, Pending};
 use crate::processes::may_be_inside;
 use crate::signals::{self, Signal};
+use crate::startup::{self, Startup};
 use crate::store::{Offline, Online, Store};
 use crate::system;
 use crate::tv::News;
@@ -91,6 +93,10 @@ pub struct Options {
     pub display: Option<PathBuf>,
     /// Used instead of the best mode of a chosen display.
     pub mode: Option<Mode>,
+    /// The name of the entry that starts it with Windows.
+    pub name: String,
+    /// Gets what would be done to the PC, which is left alone.
+    pub power: Option<PathBuf>,
 }
 
 /// What reaches the main loop from other threads.
@@ -109,6 +115,8 @@ enum Event {
     Signal(Signal),
     /// From the thread of the displays.
     Tv(News),
+    /// Windows did not do this, with the code of the error.
+    Refused(Power, i32),
 }
 
 /// The process of the interface.
@@ -127,6 +135,7 @@ pub fn run(options: Options) -> Outcome<()> {
         };
     };
     fs::create_dir_all(&options.data)?;
+    system::end_after_others();
     let mut launcher = Launcher::new(options)?;
     let sender = launcher.sender.clone();
     signals::listen(move |signal| {
@@ -146,6 +155,7 @@ pub fn run(options: Options) -> Outcome<()> {
     };
     let outcome = opened.and_then(|()| launcher.play());
     launcher.close_ui();
+    launcher.follow_settings();
     launcher.undo_tv();
     match &outcome {
         Ok(()) => launcher.log("exit"),
@@ -164,7 +174,8 @@ fn log_name(id: &str) -> String {
 
 struct Launcher {
     options: Options,
-    start: Instant,
+    /// By the clock that stops while the PC sleeps, as nobody plays then.
+    start: Duration,
     log: File,
     events: Receiver<Event>,
     sender: Sender<Event>,
@@ -214,6 +225,12 @@ struct Launcher {
     shows_pads: bool,
     next_tell: Duration,
     awake: Awake,
+    startup: Startup,
+    power: Option<Pending>,
+    /// Windows is ending, so nothing opens by itself.
+    is_ending: bool,
+    /// The interface was to open meanwhile, and does so if Windows goes on.
+    opens_later: bool,
     tv: Tv,
 }
 
@@ -238,7 +255,7 @@ impl Launcher {
             None => XInput::load().ok().map(|real| Box::new(real) as _),
         };
         Ok(Self {
-            start: Instant::now(),
+            start: system::awake_time(),
             log: File::create(&options.log)?,
             events,
             sender,
@@ -278,13 +295,20 @@ impl Launcher {
             shows_pads: false,
             next_tell: Duration::ZERO,
             awake: Awake::default(),
+            startup: Startup::new(
+                &options.name,
+                &std::env::current_exe()?.with_file_name(startup::PROGRAM),
+            ),
+            power: None,
+            is_ending: false,
+            opens_later: false,
             tv: Tv::start(&options, tv_sender),
             options,
         })
     }
 
     fn now(&self) -> Duration {
-        self.start.elapsed()
+        system::awake_time().saturating_sub(self.start)
     }
 
     /// Writes a line with the time. Only ids and states, never paths or data of an account.
@@ -302,7 +326,12 @@ impl Launcher {
             } else {
                 let wait = if self.has_pad() {
                     READ_BEHIND
-                } else if self.tries > 0 || self.current.is_some() || self.tv.session.is_waiting() {
+                } else if self.tries > 0
+                    || self.current.is_some()
+                    || self.power.is_some()
+                    || self.opens_later
+                    || self.tv.session.is_waiting()
+                {
                     LOOK
                 } else {
                     FIND_PADS
@@ -339,6 +368,9 @@ impl Launcher {
             self.follow_tv(None);
             self.follow_mouse(in_front);
             self.read_pads(in_front);
+            self.follow_power();
+            self.follow_settings();
+            self.open_later();
             self.give_front();
             self.update_cover();
             if self.current.is_some() && self.now() >= self.next_watch {
@@ -390,6 +422,10 @@ impl Launcher {
                     self.close_ui();
                     self.follow_tv(Some(Happened::Exit));
                 }
+                FromUi::Power(power) => {
+                    self.log(format!("the user asked for {power:?}"));
+                    self.power = Some(Pending::new(power, self.now()));
+                }
                 FromUi::Set(row, value) => self.set(row, value),
                 FromUi::Auto(id, is_on) => self.set_auto(&id, is_on),
                 FromUi::Show(id, is_shown) => self.show_game(&id, is_shown),
@@ -403,6 +439,16 @@ impl Launcher {
                     self.next_tell = Duration::ZERO;
                 }
             },
+            Event::Refused(power, code) => self.log(format!("no {power:?}: {code:#x}")),
+            Event::Tv(News::Ending(done)) => {
+                self.log("Windows is ending");
+                self.save_open_game();
+                self.close_ui();
+                self.undo_tv();
+                // Windows only waits for this.
+                let _ = done.send(());
+                return Ok(false);
+            }
             Event::Tv(news) => self.hear_tv(news),
             Event::Signal(Signal::Open) => self.show(),
             Event::Signal(Signal::Quit) => {
@@ -484,9 +530,31 @@ impl Launcher {
         Ok(())
     }
 
+    /// Whether the interface may open by itself, which it does not while Windows ends. Windows may
+    /// end the interface or the game before it tells this program.
+    fn may_open(&mut self) -> bool {
+        let may = !self.is_ending && !system::is_ending();
+        self.opens_later |= !may;
+        may
+    }
+
+    /// Opens what had to wait, if Windows did not end after all.
+    fn open_later(&mut self) {
+        if !self.opens_later || !self.may_open() {
+            return;
+        }
+        self.opens_later = false;
+        if self.ui.is_none() && !self.has_exited && self.current.is_none() {
+            self.restart_ui();
+        }
+    }
+
     /// Opens the interface after it closed by itself. If that keeps happening, waits for the user
     /// to call it, as nothing else would answer the controller.
     fn restart_ui(&mut self) {
+        if !self.may_open() {
+            return;
+        }
         let outcome = match self.restarts.allow(self.now()) {
             true => self.open_ui(),
             false => Err("the interface closed too many times".into()),
@@ -570,12 +638,29 @@ impl Launcher {
             self.tries = 0;
         }
     }
+
+    /// Does to the PC what the user asked for, once the buttons are released.
+    fn follow_power(&mut self) {
+        let (now, all_released) = (self.now(), self.pads.all_released());
+        let is_due = |pending: &mut Pending| pending.is_due(now, all_released);
+        let Some(Pending { power, .. }) = self.power.take_if(is_due) else {
+            return;
+        };
+        self.log(format!("{power:?} now"));
+        let (sender, fake) = (self.sender.clone(), self.options.power.clone());
+        thread::spawn(move || {
+            if let Err(error) = power::act(power, fake.as_deref()) {
+                let _ = sender.send(Event::Refused(power, error.code().0));
+            }
+        });
+    }
+
     /// Reads the controllers. The presses only matter to the interface while it is on the screen.
     fn read_pads(&mut self, in_front: bool) {
         let Some(source) = &self.pad_source else {
             return;
         };
-        let now = self.start.elapsed();
+        let now = self.now();
         let search = now >= self.next_search;
         if search {
             self.next_search = now + FIND_PADS;

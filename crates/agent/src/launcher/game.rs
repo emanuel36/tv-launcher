@@ -1,7 +1,6 @@
 //! The game of the moment: opens it, follows it and closes it.
 
 use std::io::{self, ErrorKind};
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -16,7 +15,7 @@ use crate::closing::{self, Closing};
 use crate::foreground::{
     Asked, foreground, is_of, keep_above, main_window, process_of, size_on_screen,
 };
-use crate::processes::{pids_in_folder, real_path};
+use crate::processes::Place;
 use crate::system;
 
 /// How often the processes of the game are listed while it opens or closes, and otherwise.
@@ -30,7 +29,7 @@ const SMALLEST: i32 = 200;
 /// The game that was asked for.
 pub(super) struct Current {
     pub id: String,
-    folder: PathBuf,
+    place: Place,
     /// When it showed its window.
     pub since: Option<Duration>,
 }
@@ -96,7 +95,7 @@ impl Launcher {
                 self.log(format!("open {}", log_name(id)));
                 self.current = Some(Current {
                     id: id.to_owned(),
-                    folder: real_path(&game.folder),
+                    place: self.place(&game),
                     since: None,
                 });
                 self.next_watch = self.now();
@@ -152,7 +151,7 @@ impl Launcher {
 
     /// The processes of the game, or `None` if Windows cannot tell now.
     pub(super) fn game_pids(&self) -> Option<Vec<u32>> {
-        pids_in_folder(&self.current.as_ref()?.folder).ok()
+        self.current.as_ref()?.place.pids().ok()
     }
 
     fn give_front_later(&mut self, window: HWND) {
@@ -210,7 +209,7 @@ impl Launcher {
     /// Ends the game that did not close.
     pub(super) fn force_close(&mut self) {
         if let (Status::Stuck(..), Some(game)) = (self.session.status(), &self.current) {
-            let ended = closing::force(&game.folder);
+            let ended = closing::force(&game.place);
             self.log(format!("the game was forced to close: {ended:?}"));
             match ended {
                 Ok(()) => self.session.keep_waiting(self.now()),

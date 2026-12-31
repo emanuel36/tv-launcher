@@ -45,9 +45,38 @@ pub fn is_inside(folder: &Path, exe: &Path) -> bool {
             .all(|part| parts.next().is_some_and(|other| same(part, other)))
 }
 
+/// The programs of a game: those of its folder, but not the ones of other games there.
+#[derive(Clone, Debug)]
+pub struct Place {
+    folder: PathBuf,
+    others: Vec<PathBuf>,
+}
+
+impl Place {
+    pub fn new(folder: &Path, others: &[PathBuf]) -> Self {
+        Self {
+            folder: real_path(folder),
+            others: others.iter().map(|other| real_path(other)).collect(),
+        }
+    }
+
+    fn has(&self, exe: &Path) -> bool {
+        is_inside(&self.folder, exe) && !self.others.iter().any(|other| is_inside(other, exe))
+    }
+
+    /// Ids of the processes of the game, without those that Windows does not let us query.
+    pub fn pids(&self) -> Result<Vec<u32>> {
+        pids_where(|exe| self.has(exe))
+    }
+}
+
 /// Ids of the processes whose program is inside `folder`. Processes that Windows does not let us
 /// query are left out.
 pub fn pids_in_folder(folder: &Path) -> Result<Vec<u32>> {
+    pids_where(|exe| is_inside(folder, exe))
+}
+
+fn pids_where(is_wanted: impl Fn(&Path) -> bool) -> Result<Vec<u32>> {
     let snapshot = Owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)? });
     let mut entry = PROCESSENTRY32W {
         dwSize: size_of::<PROCESSENTRY32W>() as u32,
@@ -57,7 +86,7 @@ pub fn pids_in_folder(folder: &Path) -> Result<Vec<u32>> {
     let mut next = unsafe { Process32FirstW(snapshot.0, &mut entry) };
     while next.is_ok() {
         let pid = entry.th32ProcessID;
-        if program_path(pid).is_some_and(|exe| is_inside(folder, &exe)) {
+        if program_path(pid).is_some_and(|exe| is_wanted(&exe)) {
             pids.push(pid);
         }
         next = unsafe { Process32NextW(snapshot.0, &mut entry) };
@@ -87,15 +116,15 @@ fn program_path(pid: u32) -> Option<PathBuf> {
     path_of(&process)
 }
 
-/// Ends a process whose program is inside `folder`. Returns whether Windows allowed it.
-pub fn end_if_inside(pid: u32, folder: &Path) -> bool {
+/// Ends a process of a game. Returns whether Windows allowed it.
+pub fn end_if_of(pid: u32, place: &Place) -> bool {
     let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE;
     let Ok(process) = (unsafe { OpenProcess(access, false, pid) }) else {
         return false;
     };
     let process = Owned(process);
     // The id may already belong to another program. While this is open, it cannot change again.
-    path_of(&process).is_some_and(|exe| is_inside(folder, &exe))
+    path_of(&process).is_some_and(|exe| place.has(&exe))
         && unsafe { TerminateProcess(process.0, 1) }.is_ok()
 }
 
@@ -159,6 +188,17 @@ mod tests {
         assert!(made.status.success());
         assert_eq!(from_link, from_target);
         assert!(!from_link.to_string_lossy().starts_with(r"\\?\"));
+    }
+
+    #[test]
+    fn the_programs_of_others_are_not_of_the_game() {
+        let folder = Path::new(r"D:\Retro\Doom");
+        let place = Place::new(folder, &[folder.join("editor.exe")]);
+        assert!(place.has(&folder.join("doom.exe")));
+        // What the program of the game opens.
+        assert!(place.has(&folder.join(r"bin\doom-x64.exe")));
+        assert!(!place.has(&folder.join("Editor.exe")));
+        assert!(!place.has(Path::new(r"D:\Retro\other.exe")));
     }
 
     #[test]

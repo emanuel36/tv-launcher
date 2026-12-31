@@ -106,7 +106,10 @@ takes care of both.
   rest waits until it ends.
 - **Undoing:** the sound goes back at once. Resolution, refresh rate and HDR are saved per display
   and can only be undone while it is active: at once with Exit, or the next time the TV is back if
-  it was turned off. The state is kept on disk, to survive a crash.
+  it was turned off. The state is kept on disk, to survive a crash. What does not work at once, such
+  as the sound of a headset that is not ready yet, is tried again for a minute.
+- **Settings file with an error:** it is kept as `settings.broken`, the original settings are used,
+  and a notice says so until the user presses a button that is not a direction.
 - A failure in sound, refresh rate or HDR does not stop the launcher from opening.
 - **Reopening:** after Exit, a tap on the Xbox button. The Start menu shortcut also opens it by hand
   on any display. **(proposal)**
@@ -176,8 +179,9 @@ controller, to solve a sign-in, an update or a cloud conflict. **(proposal)**
   come before the Start menu, as the user's games have no shortcut. In each game's folder, the
   largest program is the game, ignoring installers, uninstallers and anti-cheat.
 - **Add game:** X in Choose games opens the drives, then folders, then the program. Uninstallers are
-  labeled and cannot be added. The recognized cover and name show before adding, and the game starts
-  on.
+  labeled and cannot be added. The recognized name shows before adding, and the cover too in the
+  folders of games. Elsewhere it is only looked for after adding, as the names of the other programs
+  are private. The game starts on.
 
 **Name and images of games without a store**
 - Both are automatic; the user never types a name. The Steam store is searched first and needs no
@@ -307,7 +311,8 @@ What Windows lets the app read:
 
 Two executables in the same workspace:
 
-- **Agent:** a light process started with Windows (the user's Run key). It watches the displays and
+- **Agent:** `tv-launcher.exe`, a light process started with Windows (the user's Run key).
+  `tv-agent.exe` is the same with a console and commands. It watches the displays and
   the controller, even with the interface closed, opens and closes the interface and follows the
   running game.
 - **Interface:** fullscreen. It closes or stays idle while a game runs and returns on the same game.

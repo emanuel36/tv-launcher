@@ -5,18 +5,21 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 use tv_core::displays::Display;
+use tv_core::game::ToUi;
 use tv_core::mouse_away::MouseAway;
 use tv_core::settings::Settings;
 use tv_core::tv_session::{Action, Happened, Input, TvSession};
 
 use super::{Event, Launcher, Options, SETTINGS};
 use crate::foreground::{Asked, corner_of, fill_screen, foreground, is_full_screen, minimize};
-use crate::settings_file::SettingsFile;
+use crate::settings_file::{SettingsFile, Unsaved};
 use crate::system;
 use crate::tv::{self, News, Order};
 
 /// How long to wait for everything to be undone before the program ends.
 const UNDO: Duration = Duration::from_secs(5);
+/// How often to try to save the settings again.
+const SAVE_AGAIN: Duration = Duration::from_secs(10);
 
 /// How long the pointer does not count after the interface or the display changes.
 const POINTER: Duration = Duration::from_secs(2);
@@ -45,12 +48,17 @@ pub(super) struct Tv {
     pub session: TvSession,
     file: SettingsFile,
     pub settings: Settings,
+    unsaved: Unsaved,
+    /// When to try to save them again.
+    next_save: Duration,
     active: Vec<Display>,
     mouse: MouseAway,
     /// The mouse minimized the interface, so any button brings it back.
     pub is_away: bool,
     /// The interface was in front when its display left.
     was_in_front: bool,
+    /// Until when the PC counts as just awake.
+    woken_until: Duration,
 }
 
 impl Tv {
@@ -75,10 +83,13 @@ impl Tv {
             session: TvSession::new(Duration::ZERO),
             file,
             settings,
+            unsaved: Unsaved::default(),
+            next_save: Duration::ZERO,
             active: Vec::new(),
             mouse: MouseAway::default(),
             is_away: false,
             was_in_front: false,
+            woken_until: Duration::ZERO,
         };
         tv.meet(active.into_iter().map(|screen| screen.display).collect());
         tv
@@ -86,28 +97,25 @@ impl Tv {
 
     /// Takes the displays that are in use, and remembers the new ones.
     fn meet(&mut self, active: Vec<Display>) {
-        // If they cannot be saved, they are new again the next time.
-        let _ = self.change(|settings| {
-            for display in &active {
+        let new = active.clone();
+        // If they cannot be saved now, they are later.
+        let _ = self.change(move |settings| {
+            for display in &new {
                 settings.meet(display);
             }
         });
         self.active = active;
     }
 
-    /// Changes the settings. If they cannot be saved, the change is good until the program ends.
-    pub fn change(&mut self, change: impl Fn(&mut Settings)) -> io::Result<()> {
-        let result = self.file.change(&change);
-        let outcome = match result {
-            Ok(settings) => {
-                self.settings = settings;
-                Ok(())
-            }
-            Err(error) => {
-                change(&mut self.settings);
-                Err(error)
-            }
-        };
+    /// Changes the settings. If they cannot be saved now, the change is good at once and is saved
+    /// later.
+    pub fn change(&mut self, change: impl Fn(&mut Settings) + 'static) -> io::Result<()> {
+        self.unsaved.add(change);
+        self.save()
+    }
+
+    fn save(&mut self) -> io::Result<()> {
+        let outcome = self.unsaved.save(&self.file, &mut self.settings);
         self.session.delay = Duration::from_secs(self.settings.delay_seconds.into());
         outcome
     }
@@ -134,6 +142,23 @@ fn chosen<'a>(
 }
 
 impl Launcher {
+    /// Saves the changes that could not be saved before, and tells of a file that had an error.
+    pub(super) fn follow_settings(&mut self) {
+        if !self.tv.unsaved.is_empty() && self.now() >= self.tv.next_save {
+            self.tv.next_save = self.now() + SAVE_AGAIN;
+            if self.tv.save().is_ok() {
+                self.log("the settings are saved now");
+                // They may be others, if the file could not be read when the program started.
+                self.send_settings();
+                self.send_games();
+            }
+        }
+        if self.ui.is_some() && self.tv.file.was_put_aside() {
+            self.log("the settings had an error, and the file is now settings.broken");
+            self.send(&ToUi::SettingsLost);
+        }
+    }
+
     pub(super) fn hear_tv(&mut self, news: News) {
         if !matches!(news, News::Note(_)) {
             self.ignore_mouse();
@@ -144,6 +169,17 @@ impl Launcher {
                 self.follow_tv(Some(Happened::Ready));
                 self.fill_screen();
             }
+            News::Asked => {
+                self.log("Windows may end");
+                self.is_ending = true;
+            }
+            News::Kept => {
+                self.log("Windows goes on");
+                self.is_ending = false;
+            }
+            News::Woke => self.wake_up(),
+            // The main loop takes it, as it ends the program.
+            News::Ending(_) => {}
             News::Displays(displays) => {
                 self.tv.meet(displays);
                 let has_chosen = self.tv.chosen().is_some();
@@ -151,8 +187,30 @@ impl Launcher {
                 self.log(format!("{count} displays, with a chosen one: {has_chosen}"));
                 self.send_settings();
                 self.follow_tv(None);
+                self.apply_after_waking();
                 self.fill_screen();
             }
+        }
+    }
+
+    /// A TV that wakes up may come back with another mode, or not be ready the first time.
+    fn apply_after_waking(&mut self) {
+        if self.now() >= self.tv.woken_until {
+            return;
+        }
+        if let Some(id) = self.tv.session.display().map(str::to_owned) {
+            let only_sound = self.current.is_some();
+            let _ = self.tv.orders.send(Order::Apply { id, only_sound });
+        }
+    }
+
+    /// The PC slept, so the controllers are found again. The displays come later.
+    fn wake_up(&mut self) {
+        self.log("the PC woke up");
+        self.next_search = Duration::ZERO;
+        self.tv.woken_until = self.now() + tv::EARLY;
+        if self.was_in_front {
+            self.come(Asked::ByItself);
         }
     }
 
@@ -243,6 +301,9 @@ impl Launcher {
             self.close_ui();
         }
         self.has_exited = false;
+        if !self.may_open() {
+            return;
+        }
         if self.ui.is_some() {
             self.come(Asked::ByItself);
         } else {
