@@ -1,13 +1,13 @@
 import { Add, Added, FileLine, Recognized, Searching } from "add.slint";
 import { Choose, GridCover } from "choose.slint";
-import { Cards, PadCard, Pair, Status, Toast } from "controller.slint";
+import { Cards, PadCard, Pair, Specs, Status, Toast } from "controller.slint";
 import { Home } from "home.slint";
 import { Hint, Hints, Look } from "keys.slint";
 import { Menu } from "menu.slint";
 import { Opening } from "opening.slint";
 import { SettingLine, Settings } from "settings.slint";
 
-export { FileLine, GridCover, Hint, Look, PadCard, Pair, Recognized, SettingLine }
+export { FileLine, GridCover, Hint, Look, PadCard, Pair, Recognized, SettingLine, Specs }
 
 export enum Screen { home, opening, menu, settings, choose, searching, add, added, pads }
 export enum Pressed { left, right, up, down, a, b, x, y, l, r, menu, view }
@@ -23,7 +23,7 @@ export component MainWindow inherits Window {
     in property <string> name;
     in property <string> note;
     in property <string> clock;
-    in property <string> specs;
+    in property <Specs> specs;
     in property <bool> controller;
     in property <int> battery;
     in property <float> home-presence: 1;
@@ -47,6 +47,7 @@ export component MainWindow inherits Window {
     in property <int> category;
     in property <bool> on-tabs;
     in property <string> settings-title;
+    in property <string> settings-state;
     in property <[SettingLine]> settings-lines;
     in property <string> settings-note;
     in property <string> choose-title;
@@ -124,6 +125,7 @@ export component MainWindow inherits Window {
         category: root.category;
         on-tabs: root.on-tabs;
         title: root.settings-title;
+        state: root.settings-state;
         lines: root.settings-lines;
         focused: root.focused;
         note: root.settings-note;
@@ -187,7 +189,8 @@ export component MainWindow inherits Window {
         || root.screen == Screen.pads: Status {
         clock: root.clock;
         // A warning takes its place.
-        specs: root.screen == Screen.home && root.warning == "" ? root.specs : "";
+        shows-specs: root.screen == Screen.home && root.warning == "";
+        specs: root.specs;
         controller: root.controller;
         level: root.battery;
     }

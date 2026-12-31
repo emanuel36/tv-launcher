@@ -136,8 +136,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     std::thread::spawn({
         let window = window.as_weak();
         move || {
-            let specs = specs::read();
-            window.upgrade_in_event_loop(move |window| window.set_specs(specs.into()))
+            let [processor, graphics, memory] = specs::read().map(Into::into);
+            let specs = Specs {
+                processor,
+                graphics,
+                memory,
+            };
+            window.upgrade_in_event_loop(move |window| window.set_specs(specs))
         }
     });
 
