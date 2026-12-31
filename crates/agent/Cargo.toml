@@ -14,7 +14,9 @@ ureq.workspace = true
 [dependencies.windows]
 workspace = true
 features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
+    "Win32_Devices_HumanInterfaceDevice",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
@@ -25,6 +27,7 @@ features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
     "Win32_System_LibraryLoader",
     "Win32_System_Power",
     "Win32_System_Registry",

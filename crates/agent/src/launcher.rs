@@ -34,7 +34,7 @@ use crate::foreground::{
     Asked, Attempt, bring_to_front, foreground, is_full_screen, is_of, process_of, restore,
     window_of_ui,
 };
-use crate::pad_source::{PadFile, PadSource};
+use crate::pad_source::{Controllers, PadFile, PadSource};
 use crate::played::Played;
 use crate::power::{self, Pending};
 use crate::processes::may_be_inside;
@@ -44,7 +44,6 @@ use crate::store::{Offline, Online, Store};
 use crate::system;
 use crate::tray::{self, Choice, Look, Tray};
 use crate::tv::News;
-use crate::xinput::XInput;
 
 mod choices;
 mod game;
@@ -265,11 +264,10 @@ impl Launcher {
         let libraries = [library(store()), library(store())];
         let programs = games::start_programs(libraries, sender.clone());
         let finder = games::start_finder(&options, sender.clone());
-        let pad_source: Option<Box<dyn PadSource>> = match &options.pad {
-            Some(file) => Some(Box::new(PadFile::new(file.clone()))),
-            // Without it, the keyboard still works.
-            None => XInput::load().ok().map(|real| Box::new(real) as _),
-        };
+        let pad_source: Option<Box<dyn PadSource>> = Some(match &options.pad {
+            Some(file) => Box::new(PadFile::new(file.clone())),
+            None => Box::new(Controllers::start()),
+        });
         Ok(Self {
             start: system::awake_time(),
             log: File::create(&options.log)?,
@@ -743,6 +741,9 @@ impl Launcher {
             });
             self.batteries = std::array::from_fn(|slot| read[slot].after(self.last_read[slot]));
             self.last_read = read;
+        }
+        if has_changed {
+            self.log(format!("controllers in the slots: {connected:?}"));
         }
         let in_use = samples.iter().flatten().any(Sample::in_use);
         if in_use {

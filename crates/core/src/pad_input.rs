@@ -6,16 +6,16 @@ use crate::game::Button;
 use crate::gesture::{MENU, VIEW};
 
 /// Bits of the buttons, as XInput gives them.
-const DPAD_UP: u16 = 0x0001;
-const DPAD_DOWN: u16 = 0x0002;
-const DPAD_LEFT: u16 = 0x0004;
-const DPAD_RIGHT: u16 = 0x0008;
-const PAD_A: u16 = 0x1000;
-const PAD_B: u16 = 0x2000;
-const PAD_X: u16 = 0x4000;
-const PAD_Y: u16 = 0x8000;
-const PAD_L: u16 = 0x0100;
-const PAD_R: u16 = 0x0200;
+pub(crate) const DPAD_UP: u16 = 0x0001;
+pub(crate) const DPAD_DOWN: u16 = 0x0002;
+pub(crate) const DPAD_LEFT: u16 = 0x0004;
+pub(crate) const DPAD_RIGHT: u16 = 0x0008;
+pub(crate) const PAD_A: u16 = 0x1000;
+pub(crate) const PAD_B: u16 = 0x2000;
+pub(crate) const PAD_X: u16 = 0x4000;
+pub(crate) const PAD_Y: u16 = 0x8000;
+pub(crate) const PAD_L: u16 = 0x0100;
+pub(crate) const PAD_R: u16 = 0x0200;
 
 /// How far the stick must be pushed to count, and how near the center it is released.
 const STICK_PRESSED: u16 = 16_384;

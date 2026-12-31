@@ -15,6 +15,7 @@ pub mod navigation;
 pub mod pad_input;
 pub mod pad_stats;
 pub mod pads;
+pub mod playstation;
 pub mod rows;
 pub mod session;
 pub mod settings;
