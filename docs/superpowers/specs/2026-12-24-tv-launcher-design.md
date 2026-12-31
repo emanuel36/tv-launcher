@@ -95,7 +95,14 @@ programs, are not listed.
 - **Continues** during a game, while the launcher is minimized, and even if the interface closes to
   free memory. Nothing is undone in those cases.
 - **Ends** with Exit or when the TV is no longer active. The launcher closes; a running game is left
-  alone.
+  alone. When the TV goes away, the launcher minimizes at once and the session ends after 10 s, as
+  the TV may only have blinked. If it is back before that, the best mode is applied again and the
+  launcher returns only if it was in front. After Exit, a blink opens nothing either. A tap while the
+  TV is gone ends its session and shows the launcher on the display that is left.
+- **Changes by hand** win: if the user moved the sound away from the TV, or turned HDR off, it stays
+  that way.
+- **A game that was already open** when the TV connects is left alone: only the sound moves, and the
+  rest waits until it ends.
 - **Undoing:** the sound goes back at once. Resolution, refresh rate and HDR are saved per display
   and can only be undone while it is active: at once with Exit, or the next time the TV is back if
   it was turned off. The state is kept on disk, to survive a crash.
@@ -104,7 +111,8 @@ programs, are not listed.
   on any display. **(proposal)**
 
 **Mouse:** real movement, above a small threshold, minimizes the launcher; any controller button
-brings it back. **(proposal)** It only applies on displays that start automatically, and
+brings it back, except over another program in full screen, which may be using the controller. It
+only applies on displays that start automatically, and
 never during a game or while Big Picture is open.
 
 **Windows sign-in:** the app only starts after sign-in. If Windows asks for a PIN at startup or

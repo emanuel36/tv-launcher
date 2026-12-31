@@ -1,12 +1,13 @@
 //! Time played that the launcher measured itself.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tv_core::game::{Game, Launch};
+
+use crate::files;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 struct Entry {
@@ -25,16 +26,9 @@ pub struct Played {
 impl Played {
     /// Reads the file, or starts empty if it is missing. A broken one is kept with another name.
     pub fn load(file: &Path) -> Self {
-        let entries = fs::read(file).ok().and_then(|text| {
-            let entries = serde_json::from_slice(&text).ok();
-            if entries.is_none() {
-                let _ = fs::rename(file, file.with_extension("broken"));
-            }
-            entries
-        });
         Self {
             file: file.to_owned(),
-            entries: entries.unwrap_or_default(),
+            entries: files::load(file),
         }
     }
 
@@ -43,10 +37,7 @@ impl Played {
         let entry = self.entries.entry(id.to_owned()).or_default();
         entry.seconds += seconds;
         entry.last = now;
-        // Written to a second file first, so that a crash never leaves half of it.
-        let new = self.file.with_extension("new");
-        fs::write(&new, serde_json::to_vec(&self.entries)?)?;
-        fs::rename(new, &self.file)
+        files::save(&self.file, &self.entries)
     }
 
     /// Completes the games with what was measured. Steam counts its own hours.
@@ -102,18 +93,5 @@ mod tests {
 
         broken.apply(&mut games);
         assert_eq!(games[0].last_played, Some(300));
-    }
-
-    #[test]
-    fn a_broken_file_is_kept_aside() {
-        let folder = std::env::temp_dir().join(format!("tv-broken-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let file = folder.join("played.json");
-        std::fs::write(&file, "{ broken").unwrap();
-        let mut played = Played::load(&file);
-        played.add("g", 60, 5).unwrap();
-        let aside = std::fs::read_to_string(folder.join("played.broken"));
-        std::fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(aside.unwrap(), "{ broken");
     }
 }

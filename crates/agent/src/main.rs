@@ -5,21 +5,29 @@ use tv_agent::art::Library;
 use tv_agent::launcher::{self, Options};
 use tv_agent::signals::{self, Signal};
 use tv_agent::store::Online;
-use tv_agent::{folder_games, prove_during_game, prove_return, prove_round_trip, system};
+use tv_agent::{
+    displays, files, folder_games, prove_during_game, prove_return, prove_round_trip, prove_tv,
+    system,
+};
+use tv_core::displays::{Display, Mode};
+use tv_core::settings::Settings;
 use tv_core::steam;
 
 const USAGE: &str = "\
 tv-agent [--data <folder>] [--steam <folder>] [--games <folder>] [--only <id>] [--offline] \
-[--log <file>] [--pad <file>]
+[--log <file>] [--pad <file>] [--background] [--display <file>] [--mode <width>x<height>@<hz>]
 tv-agent --quit
 tv-agent list [--art]
+tv-agent displays [--auto <number> <on|off>] [--data <folder>]
 tv-agent prove-return --case <game-end|game-end-covered|game-running> --runs <n> --log <file>
 tv-agent prove-round-trip --case <steam|folder|slow|minimized|crash|timeout|resume> --runs <n> --log <file>
 tv-agent prove-during-game --case <tap|other|full-screen|exit|close|asks|ignores|hangs|switch|\
-switch-no|switch-stuck|gap|freezes|crashes|steam-window> --runs <n> --log <file>
+switch-no|switch-stuck|gap|freezes|ghost|crashes|steam-window> --runs <n> --log <file>
 tv-agent prove-during-game --case real --game <id> --log <file>
 tv-agent prove-during-game --case big-picture --log <file>
-tv-agent prove-round-trip --case real --game steam-<id> --log <file>";
+tv-agent prove-round-trip --case real --game steam-<id> --log <file>
+tv-agent prove-tv --case <off|connect|exit|blink|behind|leave|game|game-mode|game-first|crash|\
+mouse|awake> --runs <n> --log <file>";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -46,6 +54,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         let at = args.iter().position(|arg| arg == name)?;
         args.get(at + 1).map(String::as_str)
     };
+    if args.first().is_some_and(|command| command == "displays") {
+        let data = value("--data").map(PathBuf::from);
+        let data = data.map_or_else(launcher::data_folder, Ok)?;
+        let change = match args.iter().position(|arg| arg == "--auto") {
+            Some(at) => match (args.get(at + 1).map(|it| it.parse()), args.get(at + 2)) {
+                (Some(Ok(number)), Some(on)) if on == "on" || on == "off" => {
+                    Some((number, on == "on"))
+                }
+                _ => return Err(USAGE.into()),
+            },
+            None => None,
+        };
+        return displays(&data, change);
+    }
     if args.iter().any(|arg| arg == "--quit") {
         return match signals::send(Signal::Quit) {
             true => Ok(()),
@@ -61,6 +83,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             games: folder("--games").map_or_else(folder_games::roots, |games| vec![games]),
             only: value("--only").map(str::to_owned),
             pad: folder("--pad"),
+            background: args.iter().any(|arg| arg == "--background"),
+            display: folder("--display"),
+            mode: value("--mode")
+                .map(|it| Mode::parse(it).ok_or(USAGE))
+                .transpose()?,
             offline: args.iter().any(|arg| arg == "--offline"),
             log: folder("--log").unwrap_or_else(|| data.join("agent.log")),
             data,
@@ -97,6 +124,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let case = prove_during_game::Case::parse(case).ok_or(USAGE)?;
         return prove_during_game::run(case, runs, log);
     }
+    if command == "prove-tv" {
+        let case = prove_tv::Case::parse(case).ok_or(USAGE)?;
+        return prove_tv::run(case, runs, log);
+    }
     let return_case = prove_return::Case::parse(case);
     let trip_case = prove_round_trip::Case::parse(case);
     match (command.as_str(), return_case, trip_case) {
@@ -104,6 +135,43 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("prove-round-trip", _, Some(case)) => prove_round_trip::run(case, runs, log),
         _ => Err(USAGE.into()),
     }
+}
+
+/// Shows the displays that Windows knows, after turning the automatic start of one on or off.
+fn displays(data: &Path, change: Option<(usize, bool)>) -> Result<(), Box<dyn Error>> {
+    let file = data.join(launcher::SETTINGS);
+    let mut settings: Settings = files::load(&file);
+    let active: Vec<Display> = displays::active()?
+        .into_iter()
+        .map(|screen| screen.display)
+        .collect();
+    let others = displays::remembered()
+        .into_iter()
+        .map(|(id, name)| Display {
+            id,
+            name,
+            ..Display::default()
+        });
+    for display in active.iter().cloned().chain(others) {
+        settings.meet(&display);
+    }
+    if let Some((number, on)) = change {
+        let known = number.checked_sub(1);
+        let known = known.and_then(|index| settings.displays.get_mut(index));
+        known.ok_or("there is no display with this number")?.auto = on;
+        std::fs::create_dir_all(data)?;
+        files::save(&file, &settings)?;
+    }
+    for (index, known) in settings.displays.iter().enumerate() {
+        let is_active = active.iter().any(|display| display.id == known.id);
+        println!(
+            "{} | {} | connected: {is_active} | opens by itself: {}",
+            index + 1,
+            known.name,
+            known.auto
+        );
+    }
+    Ok(())
 }
 
 /// Shows the games found on this PC, and prepares their art in a temporary folder if asked to.

@@ -13,7 +13,7 @@ use tv_core::navigation::Navigation;
 use tv_core::texts::{Language, Text, played, text};
 use tv_core::transition::{Curve, Transition};
 use tv_ui::images::{Opened, Request};
-use tv_ui::renderer::CarouselRenderer;
+use tv_ui::renderer::{CarouselRenderer, needs_renderer};
 use tv_ui::screen::{Screens, View};
 use tv_ui::system;
 
@@ -233,11 +233,13 @@ impl App {
         let Some(window) = self.window.upgrade() else {
             return;
         };
-        if self.renderer.is_none() {
-            let screen = window.window().size();
-            let (width, height) = self.size.unwrap_or((screen.width, screen.height));
+        let screen = window.window().size();
+        let size = self.size.unwrap_or((screen.width, screen.height));
+        // The mode of the display may change while the launcher is open.
+        if needs_renderer(self.renderer.as_ref().map(CarouselRenderer::size), size) {
             let (device, queue) = (device.clone(), queue.clone());
-            self.renderer = Some(CarouselRenderer::new(device, queue, width, height));
+            self.renderer = Some(CarouselRenderer::new(device, queue, size.0, size.1));
+            self.drawn = None;
             self.covers.fill(None);
             self.ask_for_covers();
         }

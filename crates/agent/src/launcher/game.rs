@@ -8,11 +8,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tv_core::game::{Launch, Status, ToUi};
 use tv_core::session::{Change, GRACE, Play, Window};
+use tv_core::tv_session::Happened;
 use windows::Win32::Foundation::HWND;
 
 use super::{Event, Launcher, Outcome, READ};
 use crate::closing::{self, Closing};
-use crate::foreground::{Asked, foreground, keep_above, main_window, process_of, size_on_screen};
+use crate::foreground::{
+    Asked, foreground, is_of, keep_above, main_window, process_of, size_on_screen,
+};
 use crate::processes::{pids_in_folder, real_path};
 use crate::system;
 
@@ -321,7 +324,7 @@ impl Launcher {
 
     /// Lets the game take the front from the interface, which is the one allowed to give it.
     fn hand_over(&mut self, window: HWND, pids: &[u32]) {
-        let has_front = || pids.contains(&process_of(foreground()));
+        let has_front = || is_of(foreground(), pids);
         let by_itself = has_front();
         if !by_itself && self.ui.is_some() {
             self.send(&ToUi::Front(window.0 as isize));
@@ -343,6 +346,7 @@ impl Launcher {
         };
         (self.closing, self.release, self.splash) = (None, None, None);
         self.save_time(&game, self.now().saturating_sub(GRACE));
+        self.follow_tv(Some(Happened::GameEnded));
         let next = self.session.take_next();
         if self.has_exited {
             return Ok(());

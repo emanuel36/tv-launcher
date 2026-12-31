@@ -1,0 +1,538 @@
+//! The thread that watches the displays, and prepares a TV for the launcher and undoes it. All of
+//! it may take seconds.
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use tv_core::displays::{Display, Mode};
+use tv_core::settings::Settings;
+use tv_core::tv_session::Before;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DBT_DEVTYP_DEVICEINTERFACE, DEV_BROADCAST_DEVICEINTERFACE_W,
+    DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DispatchMessageW, GetMessageW, MSG,
+    RegisterClassW, RegisterDeviceNotificationW, WINDOW_EX_STYLE, WM_DEVICECHANGE,
+    WM_DISPLAYCHANGE, WNDCLASSW, WS_POPUP,
+};
+use windows::core::{GUID, Result, w};
+
+use crate::displays::{self, Screen};
+use crate::files;
+use crate::sound::{self, Sound};
+
+/// Windows tells of a change several times in a row.
+const SETTLE: Duration = Duration::from_secs(1);
+/// After signing in, a display may be ready later without any notice.
+const EARLY: Duration = Duration::from_secs(60);
+const LOOK_EARLY: Duration = Duration::from_secs(2);
+/// The sound of a display may be ready after its picture.
+const FIND_SOUND: Duration = Duration::from_secs(20);
+const TRY_SOUND: Duration = Duration::from_secs(1);
+/// How often to see which output has the sound.
+const LOOK_SOUND: Duration = Duration::from_secs(30);
+/// How often the thread wakes up while something is about to happen, and otherwise.
+const BUSY: Duration = Duration::from_millis(250);
+const CALM: Duration = Duration::from_secs(5);
+/// `GUID_DEVINTERFACE_MONITOR`
+const MONITORS: GUID = GUID::from_u128(0xe6f07b5f_ee97_4a90_b076_33f57bf4eaa7);
+
+pub struct Options {
+    /// The files with the settings and with what has to be undone.
+    pub settings: PathBuf,
+    pub before: PathBuf,
+    /// Only for the proofs: hides every display while this file has a `0`.
+    pub fake: Option<PathBuf>,
+    /// Only for the proofs: used instead of the best mode.
+    pub mode: Option<Mode>,
+}
+
+/// From the main loop.
+pub enum Order {
+    Apply {
+        id: String,
+        only_sound: bool,
+    },
+    /// Undoes everything, and then answers.
+    Undo(Sender<()>),
+}
+
+/// For the main loop.
+pub enum News {
+    /// The displays in use, after a change.
+    Displays(Vec<Display>),
+    /// The picture is ready. The sound may come later.
+    Ready,
+    /// A line for the log.
+    Note(String),
+}
+
+enum Work {
+    Order(Order),
+    /// Windows says that something about the displays changed.
+    Changed,
+}
+
+/// The displays in use now, as the launcher should see them.
+pub fn visible(fake: Option<&PathBuf>) -> Result<Vec<Screen>> {
+    let is_hidden = |file| fs::read_to_string(file).is_ok_and(|text| text.trim() == "0");
+    match fake {
+        Some(file) if is_hidden(file) => Ok(Vec::new()),
+        _ => displays::active(),
+    }
+}
+
+/// Starts the thread, which ends when the returned sender is dropped.
+pub fn start(options: Options, tell: impl Fn(News) + Send + 'static) -> Sender<Order> {
+    let (orders, received) = channel();
+    let (sender, work) = channel();
+    let changes = sender.clone();
+    thread::spawn(move || {
+        if let Err(error) = listen(changes) {
+            // The first minute and every call of the launcher still find the displays.
+            eprintln!("no notice of displays: {error}");
+        }
+    });
+    thread::spawn(move || {
+        for order in received {
+            if sender.send(Work::Order(order)).is_err() {
+                return;
+            }
+        }
+    });
+    thread::spawn(move || Worker::new(options, tell).run(&work));
+    orders
+}
+
+/// Waits until a series of events ends.
+#[derive(Debug, Default)]
+struct Settle(Option<Duration>);
+
+impl Settle {
+    fn event(&mut self, now: Duration) {
+        self.0 = Some(now);
+    }
+
+    /// Whether the last event was long enough ago. Only once for each series.
+    fn due(&mut self, now: Duration) -> bool {
+        self.0
+            .take_if(|last| now.saturating_sub(*last) >= SETTLE)
+            .is_some()
+    }
+}
+
+struct Worker<T> {
+    options: Options,
+    tell: T,
+    start: Instant,
+    settings: Settings,
+    before: Before,
+    /// Without it, the sound stays where it is.
+    sound: Option<Sound>,
+    screens: Vec<Screen>,
+    settle: Settle,
+    /// What the fake file had.
+    was_fake: Option<String>,
+    next_look: Duration,
+    next_sound: Duration,
+    session: Option<Session>,
+}
+
+/// What was done to the display of the session.
+struct Session {
+    id: String,
+    has_mode: bool,
+    has_hdr: bool,
+    /// Until when to look for its sound output, and when to try again.
+    finding: Option<(Duration, Duration)>,
+    /// Its output, once it has the sound.
+    output: Option<String>,
+}
+
+impl<T: Fn(News)> Worker<T> {
+    fn new(options: Options, tell: T) -> Self {
+        Self {
+            start: Instant::now(),
+            settings: files::load(&options.settings),
+            before: files::load(&options.before),
+            sound: Sound::new().ok(),
+            screens: Vec::new(),
+            settle: Settle::default(),
+            was_fake: None,
+            next_look: Duration::ZERO,
+            next_sound: Duration::ZERO,
+            session: None,
+            options,
+            tell,
+        }
+    }
+
+    fn run(&mut self, work: &Receiver<Work>) {
+        loop {
+            self.turn();
+            let is_finding = self.session.as_ref().is_some_and(|it| it.finding.is_some());
+            let is_busy = is_finding
+                || self.settle.0.is_some()
+                || self.options.fake.is_some()
+                || self.now() < EARLY;
+            match work.recv_timeout(if is_busy { BUSY } else { CALM }) {
+                Ok(Work::Changed) => self.settle.event(self.now()),
+                Ok(Work::Order(Order::Apply { id, only_sound })) => self.apply(id, only_sound),
+                Ok(Work::Order(Order::Undo(done))) => {
+                    self.undo();
+                    let _ = done.send(());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
+    fn now(&self) -> Duration {
+        self.start.elapsed()
+    }
+
+    fn note(&self, text: impl Into<String>) {
+        (self.tell)(News::Note(text.into()));
+    }
+
+    fn turn(&mut self) {
+        if let Some(fake) = &self.options.fake {
+            let content = fs::read_to_string(fake).ok();
+            if content != self.was_fake {
+                self.was_fake = content;
+                self.settle.event(self.now());
+            }
+        }
+        let now = self.now();
+        if self.settle.due(now) {
+            self.look(true);
+        } else if now < EARLY && now >= self.next_look {
+            self.next_look = now + LOOK_EARLY;
+            self.look(false);
+        }
+        if let Some((_, next)) = self.session.as_ref().and_then(|session| session.finding)
+            && now >= next
+        {
+            self.find_sound();
+        }
+        if now >= self.next_sound && self.settle.0.is_none() {
+            self.next_sound = now + LOOK_SOUND;
+            self.look_at_sound();
+        }
+    }
+
+    /// Sees which displays there are. `is_change` tells of them even if they are the same, as
+    /// their size may be another.
+    fn look(&mut self, is_change: bool) {
+        self.settings = files::load(&self.options.settings);
+        let screens = match visible(self.options.fake.as_ref()) {
+            Ok(screens) => screens,
+            Err(error) => return self.note(format!("displays unknown: {:?}", error.code())),
+        };
+        let is_other = self.screens != screens;
+        self.screens = screens;
+        if is_other || is_change {
+            let displays = self.screens.iter().map(|it| it.display.clone());
+            (self.tell)(News::Displays(displays.collect()));
+        }
+        if self.session.is_none() {
+            self.undo_left();
+        }
+    }
+
+    fn is_auto(&self, screen: &Screen) -> bool {
+        self.settings.is_auto(&screen.display.id)
+    }
+
+    fn save(&self) {
+        if let Err(error) = files::save(&self.options.before, &self.before) {
+            self.note(format!("nothing saved to undo: {:?}", error.raw_os_error()));
+        }
+    }
+
+    fn apply(&mut self, id: String, only_sound: bool) {
+        self.settings = files::load(&self.options.settings);
+        let now = self.now();
+        if self.session.as_ref().is_none_or(|session| session.id != id) {
+            self.session = Some(Session {
+                id: id.clone(),
+                has_mode: false,
+                has_hdr: false,
+                finding: self.settings.sound.then_some((now + FIND_SOUND, now)),
+                output: None,
+            });
+        }
+        let screen = self.screens.iter().find(|it| it.display.id == id).cloned();
+        if let Some(screen) = screen.filter(|_| !only_sound) {
+            self.apply_mode(&screen);
+            self.apply_hdr(&screen);
+        }
+        (self.tell)(News::Ready);
+    }
+
+    fn apply_mode(&mut self, screen: &Screen) {
+        let best = self.options.mode.or_else(|| screen.best_mode());
+        let Some(mode) = best.filter(|_| self.settings.best_mode) else {
+            return;
+        };
+        let start = Instant::now();
+        match screen.set_mode(mode) {
+            Ok(false) => {}
+            Ok(true) => {
+                self.session.iter_mut().for_each(|it| it.has_mode = true);
+                let Mode { width, height, hz } = mode;
+                let took = start.elapsed().as_millis();
+                self.note(format!("mode {width}x{height}@{hz} in {took} ms"));
+            }
+            Err(error) => self.note(format!("mode: {}", error.message())),
+        }
+    }
+
+    /// Once for each session, so that the user can turn it off.
+    fn apply_hdr(&mut self, screen: &Screen) {
+        let is_done = |session: &mut Session| std::mem::replace(&mut session.has_hdr, true);
+        if !self.settings.hdr || self.session.as_mut().is_none_or(is_done) {
+            return;
+        }
+        if screen.hdr() != Some(false) {
+            return;
+        }
+        self.before.start_hdr(&screen.display.id, false);
+        self.save();
+        let start = Instant::now();
+        let outcome = screen.set_hdr(true);
+        let took = start.elapsed().as_millis();
+        self.note(match outcome {
+            Ok(()) => format!("HDR on in {took} ms"),
+            Err(error) => format!("HDR: {}", error.message()),
+        });
+    }
+
+    /// Moves the sound to the display of the session, once its output is there.
+    fn find_sound(&mut self) {
+        let now = self.now();
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let screen = self.screens.iter().find(|it| it.display.id == session.id);
+        let container = screen.and_then(Screen::container);
+        let sound = self.sound.as_ref();
+        let output = sound.and_then(|sound| sound.output_of(container?));
+        let (Some(sound), Some(output)) = (sound, output) else {
+            let until = session.finding.map_or(now, |(until, _)| until);
+            session.finding = (now < until).then_some((until, now + TRY_SOUND));
+            if session.finding.is_none() {
+                self.note("this display has no sound");
+            }
+            return;
+        };
+        session.finding = None;
+        session.output = Some(output.clone());
+        let current = sound.default_output();
+        if let Some(current) = &current {
+            self.before.saw_sound(current, *current == output);
+        }
+        self.before.start_sound();
+        self.save();
+        if current.as_ref() != Some(&output) {
+            let moved = self.sound.as_ref().map(|sound| sound.set_default(&output));
+            self.note(match moved {
+                Some(Err(error)) => format!("sound: {}", error.message()),
+                _ => "the sound is on the display".into(),
+            });
+        }
+    }
+
+    /// Whether the user moved the sound away from the TV during the session.
+    fn is_sound_moved(&self) -> bool {
+        let output = self.session.as_ref().and_then(|it| it.output.as_ref());
+        let (Some(sound), Some(output)) = (&self.sound, output) else {
+            return false;
+        };
+        sound.is_available(output) && sound.default_output().as_ref() != Some(output)
+    }
+
+    /// Takes note of the output in use at the desk, or of a change by hand during a session.
+    fn look_at_sound(&mut self) {
+        if self.is_sound_moved() {
+            self.note("the user moved the sound");
+            (self.before.sound, self.next_sound) = (None, self.now() + LOOK_SOUND);
+            self.session.iter_mut().for_each(|it| it.output = None);
+            return self.save();
+        }
+        let Some(sound) = self.sound.as_ref().filter(|_| self.session.is_none()) else {
+            return;
+        };
+        let Some(current) = sound.default_output() else {
+            return;
+        };
+        let mut chosen = self.screens.iter().filter(|screen| self.is_auto(screen));
+        let is_of_tv = chosen.any(|screen| {
+            let container = screen.container();
+            container.and_then(|it| sound.output_of(it)).as_ref() == Some(&current)
+        });
+        let old = self.before.desk_sound.clone();
+        self.before.saw_sound(&current, is_of_tv);
+        if self.before.desk_sound != old {
+            self.save();
+        }
+    }
+
+    fn undo(&mut self) {
+        let is_moved = self.is_sound_moved();
+        let session = self.session.take();
+        if session.is_some_and(|session| session.has_mode) {
+            let outcome = displays::restore_modes();
+            self.note(match outcome {
+                Ok(()) => "mode undone".into(),
+                Err(error) => format!("mode: {}", error.message()),
+            });
+        }
+        self.undo_hdr(|_| true);
+        self.undo_sound(is_moved);
+    }
+
+    /// Undoes what another run of the program left, or what had to wait for a display.
+    fn undo_left(&mut self) {
+        let is_waiting = |id: &String| !self.settings.is_auto(id);
+        let waiting: Vec<String> = self
+            .before
+            .hdr
+            .keys()
+            .filter(|id| is_waiting(id))
+            .cloned()
+            .collect();
+        self.undo_hdr(|id| waiting.iter().any(|it| it == id));
+        if !self.screens.iter().any(|screen| self.is_auto(screen)) {
+            self.undo_sound(false);
+        }
+    }
+
+    /// Undoes the HDR of the connected displays that pass the filter. The others wait.
+    fn undo_hdr(&mut self, filter: impl Fn(&str) -> bool) {
+        for screen in self.screens.clone() {
+            let id = &screen.display.id;
+            if !filter(id) {
+                continue;
+            }
+            let Some(was_on) = self.before.hdr.get(id).copied() else {
+                continue;
+            };
+            if screen.hdr().is_some_and(|is_on| is_on != was_on)
+                && let Err(error) = screen.set_hdr(was_on)
+            {
+                // It stays in the file, for the next time.
+                self.note(format!("HDR: {}", error.message()));
+                continue;
+            }
+            self.before.hdr.remove(id);
+            self.save();
+            self.note("HDR undone");
+        }
+    }
+
+    fn undo_sound(&mut self, changed_by_hand: bool) {
+        if self.before.sound.is_none() {
+            return;
+        }
+        if let Some(sound) = &self.sound {
+            let saved = self.before.sound_to_restore(changed_by_hand);
+            match sound::restore(saved, |output| sound.is_available(output)) {
+                Some(output) => {
+                    let outcome = sound.set_default(output);
+                    self.note(match outcome {
+                        Ok(()) => "sound undone".into(),
+                        Err(error) => format!("sound: {}", error.message()),
+                    });
+                }
+                None => self.note("the sound stays where it is"),
+            }
+        }
+        self.before.sound = None;
+        self.save();
+    }
+}
+
+thread_local! {
+    /// Where the window of this thread sends its notices.
+    static CHANGES: RefCell<Option<Sender<Work>>> = const { RefCell::new(None) };
+}
+
+/// Opens a hidden window that hears about displays, and reads its messages until the program ends.
+fn listen(changes: Sender<Work>) -> Result<()> {
+    CHANGES.set(Some(changes));
+    unsafe {
+        let instance = GetModuleHandleW(None)?;
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(hear),
+            hInstance: instance.into(),
+            lpszClassName: w!("TvLauncherDisplays"),
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+        // Windows that only get messages do not hear about displays, so this is a real one.
+        let window = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            class.lpszClassName,
+            w!(""),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )?;
+        let filter = DEV_BROADCAST_DEVICEINTERFACE_W {
+            dbcc_size: size_of::<DEV_BROADCAST_DEVICEINTERFACE_W>() as u32,
+            dbcc_devicetype: DBT_DEVTYP_DEVICEINTERFACE.0,
+            dbcc_classguid: MONITORS,
+            ..Default::default()
+        };
+        // Without it, the other message still tells of most changes.
+        let _ = RegisterDeviceNotificationW(
+            window.into(),
+            (&raw const filter).cast(),
+            DEVICE_NOTIFY_WINDOW_HANDLE,
+        );
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+            DispatchMessageW(&message);
+        }
+    }
+    Ok(())
+}
+
+extern "system" fn hear(window: HWND, message: u32, first: WPARAM, second: LPARAM) -> LRESULT {
+    if message == WM_DISPLAYCHANGE || message == WM_DEVICECHANGE {
+        CHANGES.with_borrow(|changes| {
+            if let Some(changes) = changes {
+                let _ = changes.send(Work::Changed);
+            }
+        });
+    }
+    unsafe { DefWindowProcW(window, message, first, second) }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asks_again_after_the_last_event() {
+        let ms = Duration::from_millis;
+        let mut settle = Settle::default();
+        assert!(!settle.due(ms(5000)));
+        settle.event(ms(0));
+        settle.event(ms(800));
+        assert!(!settle.due(ms(1799)));
+        assert!(settle.due(ms(1800)));
+        assert!(!settle.due(ms(1801)));
+    }
+}

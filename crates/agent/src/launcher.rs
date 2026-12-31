@@ -1,7 +1,6 @@
 //! The launcher itself: keeps the interface open, reads the controller, opens games and brings the
 //! interface back when they close, or when the user calls it.
 
-use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt::Display;
 use std::fs::{self, File};
@@ -14,19 +13,25 @@ use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
 use tv_core::call::{Front, Reaction, react};
+use tv_core::displays::Mode;
 use tv_core::game::{Button, Card, FromUi, Game, Launch, Status, ToUi, from_line, to_line};
 use tv_core::gesture::Gesture;
+use tv_core::pad_input::Sample;
 use tv_core::pads::{Pads, SLOTS};
 use tv_core::session::{Cover, Session};
 use tv_core::steam;
+use tv_core::tv_session::Happened;
 use windows::Win32::Foundation::HWND;
 
 use self::game::{Current, Release, Splash};
+use self::restarts::Restarts;
+use self::tv::{Awake, Tv};
 use crate::art::{Library, Prepared};
 use crate::closing::Closing;
 use crate::folder_games;
 use crate::foreground::{
-    Asked, Attempt, bring_to_front, foreground, is_full_screen, main_window, process_of, restore,
+    Asked, Attempt, bring_to_front, foreground, is_full_screen, is_of, process_of, restore,
+    window_of_ui,
 };
 use crate::pad_source::{PadFile, PadSource};
 use crate::played::Played;
@@ -34,9 +39,12 @@ use crate::processes::{may_be_inside, real_path};
 use crate::signals::{self, Signal};
 use crate::store::{Offline, Online, Store};
 use crate::system;
+use crate::tv::News;
 use crate::xinput::XInput;
 
 mod game;
+mod restarts;
+mod tv;
 
 const NO_WINDOW: u32 = 0x0800_0000;
 
@@ -52,6 +60,9 @@ const LOOK: Duration = Duration::from_millis(250);
 /// Times that the interface tries to come to the front when it should be there.
 const TRIES: u32 = 5;
 
+/// The file with what the user chose, in the folder of the data.
+pub const SETTINGS: &str = "settings.json";
+
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
 /// Where things are. Only the proofs change them.
@@ -66,32 +77,12 @@ pub struct Options {
     /// Reads the controller from this file, instead of the real ones.
     pub pad: Option<PathBuf>,
     pub log: PathBuf,
-}
-
-/// Limits how often the interface is opened again after it closes by itself.
-#[derive(Debug, Default)]
-pub struct Restarts(VecDeque<Duration>);
-
-impl Restarts {
-    const MOST: usize = 3;
-    const PERIOD: Duration = Duration::from_secs(60);
-
-    /// Whether it can be opened once more, and counts it if so. `now` is any clock that only moves
-    /// forward.
-    pub fn allow(&mut self, now: Duration) -> bool {
-        while self
-            .0
-            .front()
-            .is_some_and(|first| now.saturating_sub(*first) >= Self::PERIOD)
-        {
-            self.0.pop_front();
-        }
-        let allowed = self.0.len() < Self::MOST;
-        if allowed {
-            self.0.push_back(now);
-        }
-        allowed
-    }
+    /// Starts without the interface, which opens on a chosen display or when called.
+    pub background: bool,
+    /// Hides every display while this file has a `0`.
+    pub display: Option<PathBuf>,
+    /// Used instead of the best mode of a chosen display.
+    pub mode: Option<Mode>,
 }
 
 /// What reaches the main loop from other threads.
@@ -105,6 +96,8 @@ enum Event {
     Opened(String, Option<i32>),
     /// The program was started once more.
     Signal(Signal),
+    /// From the thread of the displays.
+    Tv(News),
 }
 
 /// The process of the interface.
@@ -128,7 +121,19 @@ pub fn run(options: Options) -> Outcome<()> {
     signals::listen(move |signal| {
         let _ = sender.send(Event::Signal(signal));
     })?;
-    let outcome = launcher.open_ui().and_then(|()| launcher.play());
+    let opened = match launcher.options.background {
+        true => {
+            launcher.has_exited = true;
+            Ok(())
+        }
+        false => {
+            launcher.follow_tv(Some(Happened::Called));
+            launcher.open_ui()
+        }
+    };
+    let outcome = opened.and_then(|()| launcher.play());
+    launcher.close_ui();
+    launcher.undo_tv();
     match &outcome {
         Ok(()) => launcher.log("exit"),
         Err(error) => launcher.log(format!("error: {error}")),
@@ -177,6 +182,8 @@ struct Launcher {
     pads: Pads,
     connected: [bool; SLOTS],
     next_search: Duration,
+    awake: Awake,
+    tv: Tv,
 }
 
 impl Launcher {
@@ -188,6 +195,7 @@ impl Launcher {
             Box::new(Online::default())
         };
         let library = |store| Library::new(options.data.clone(), options.steam.clone(), store);
+        let tv_sender = sender.clone();
         let art = prepare_art(library(store), sender.clone());
         let pad_source: Option<Box<dyn PadSource>> = match &options.pad {
             Some(file) => Some(Box::new(PadFile::new(file.clone()))),
@@ -226,6 +234,8 @@ impl Launcher {
             pads: Pads::default(),
             connected: [false; SLOTS],
             next_search: Duration::ZERO,
+            awake: Awake::default(),
+            tv: Tv::start(&options, tv_sender),
             options,
         })
     }
@@ -249,7 +259,7 @@ impl Launcher {
             } else {
                 let wait = if self.has_pad() {
                     READ_BEHIND
-                } else if self.tries > 0 || self.current.is_some() {
+                } else if self.tries > 0 || self.current.is_some() || self.tv.session.is_waiting() {
                     LOOK
                 } else {
                     FIND_PADS
@@ -265,6 +275,9 @@ impl Launcher {
             if in_front && !self.was_in_front {
                 // The user may still hold a button of the game that closed.
                 self.pads.ignore_held();
+                self.ignore_mouse();
+                // Only here, as it is still in front for a moment after it is minimized.
+                self.tv.is_away = false;
                 if matches!(self.session.status(), Status::Running(_)) {
                     self.is_back = true;
                     self.next_watch = self.now();
@@ -280,6 +293,8 @@ impl Launcher {
                 self.splash.iter_mut().for_each(Splash::forget_gap);
             }
             self.was_in_front = in_front;
+            self.follow_tv(None);
+            self.follow_mouse(in_front);
             self.read_pads(in_front);
             self.give_front();
             self.update_cover();
@@ -324,11 +339,11 @@ impl Launcher {
                 FromUi::ForceClose => self.force_close(),
                 FromUi::Exit => {
                     self.log("the user closed the interface");
-                    self.has_exited = true;
-                    (self.ui, self.release, self.tries) = (None, None, 0);
-                    (self.is_watched, self.is_covering) = (false, false);
+                    self.close_ui();
+                    self.follow_tv(Some(Happened::Exit));
                 }
             },
+            Event::Tv(news) => self.hear_tv(news),
             Event::Signal(Signal::Open) => self.show(),
             Event::Signal(Signal::Quit) => {
                 self.save_open_game();
@@ -377,7 +392,12 @@ impl Launcher {
 
     fn open_ui(&mut self) -> Outcome<()> {
         let program = std::env::current_exe()?.with_file_name("tv-ui.exe");
-        let mut process = Command::new(program)
+        let mut command = Command::new(program);
+        if let Some(display) = self.tv.chosen() {
+            let (x, y) = display.position;
+            command.arg("--at").arg(format!("{x},{y}"));
+        }
+        let mut process = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -432,7 +452,7 @@ impl Launcher {
     }
 
     fn ui_window(&self) -> Option<HWND> {
-        main_window(&[self.ui.as_ref()?.process.id()])
+        window_of_ui(self.ui.as_ref()?.process.id())
     }
 
     fn is_ui_in_front(&self) -> bool {
@@ -560,6 +580,10 @@ impl Launcher {
                 .flatten()
         });
         self.connected = samples.map(|sample| sample.is_some());
+        let in_use = samples.iter().flatten().any(Sample::in_use);
+        if self.awake.update(now, in_use) {
+            system::keep_awake();
+        }
         let news = self.pads.update(now, samples);
         if before != news.connected {
             self.send(&ToUi::Controller(news.connected));
@@ -573,6 +597,8 @@ impl Launcher {
         }
         if let Some(gesture) = news.gesture {
             self.answer(gesture);
+        } else if !self.pads.all_released() {
+            self.come_after_mouse();
         }
     }
 
@@ -586,7 +612,7 @@ impl Launcher {
         let pids = self.game_pids().unwrap_or_default();
         let front = if self.is_ui_in_front() {
             Front::Launcher
-        } else if pids.contains(&process_of(window)) {
+        } else if is_of(window, &pids) {
             Front::Game
         } else if is_full_screen(window) {
             Front::FullScreen
@@ -605,6 +631,7 @@ impl Launcher {
     /// Brings the interface to the front, over whatever is there. Opens it if it is closed.
     fn show(&mut self) {
         self.has_exited = false;
+        self.follow_tv(Some(Happened::Called));
         self.splash.iter_mut().for_each(Splash::forget_gap);
         let status = self.session.status();
         let is_running = matches!(status, Status::Running(_));
@@ -644,19 +671,4 @@ fn prepare_art(library: Library, sender: Sender<Event>) -> Sender<Vec<(Game, Vec
 pub fn data_folder() -> Outcome<PathBuf> {
     let base = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
     Ok(Path::new(&base).join("tv-launcher"))
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn gives_up_after_three_restarts_in_a_minute() {
-        let mut restarts = Restarts::default();
-        let mut allow = |seconds| restarts.allow(Duration::from_secs(seconds));
-        assert!([0, 10, 20].into_iter().all(&mut allow));
-        assert!(!allow(30));
-        // The first one was more than a minute ago.
-        assert!(allow(61));
-        assert!(!allow(62));
-    }
 }

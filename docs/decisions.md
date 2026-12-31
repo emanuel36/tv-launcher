@@ -113,3 +113,14 @@ Proposed in the plan of phase 4, and accepted by the user on 2026-12-28:
    covering it, were not chosen.
 4. **Game Bar:** Windows no longer opens it with the Xbox button. To undo it, remove
    `UseNexusForGameBarEnabled` from `HKCU:\Software\Microsoft\GameBar`.
+
+## The TV
+
+Proposed in the plan of phase 5, and accepted by the user on 2026-12-28:
+
+1. **Choosing the TV before the Settings screen exists:** a command, `tv-agent displays`.
+2. **`--background`:** starts without showing anything, and waits for the TV or a call.
+3. **TV gone:** the launcher minimizes at once, and the session only ends after 10 s.
+4. **What the user changes by hand wins** when the session is undone.
+5. **TV connected with a game open:** only the sound moves until the game ends.
+6. **After the mouse,** any button brings the launcher back, except over a program in full screen.
